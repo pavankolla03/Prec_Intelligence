@@ -1,0 +1,17 @@
+project_id,org_id,project_code,name,project_type,floors_above_ground,basements,built_up_area_sqft,quality_grade,structural_system,location_zone,contract_scope,start_date,planned_finish_date,status
+023cb292-6ea7-5f1d-9be0-c49076ff3269,a4e521b4-ec04-5fa6-9574-7acab11def65,P01,"Villa, Kokapet [SYNTHETIC]",villa,2,0,4200,premium,rcc_frame,HYD-West,turnkey,2021-02-01,2022-03-01,completed
+3808eb19-5066-52bf-8d01-877d8770d975,a4e521b4-ec04-5fa6-9574-7acab11def65,P02,"Villa, Narsingi [SYNTHETIC]",villa,2,0,5600,luxury,rcc_frame,HYD-West,turnkey,2021-06-01,2022-07-01,completed
+fc6c068e-1572-5a34-b326-2823b2265484,a4e521b4-ec04-5fa6-9574-7acab11def65,P03,"Independent house, Kompally [SYNTHETIC]",independent_house,2,0,2600,standard,rcc_frame,HYD-North,turnkey,2021-09-01,2022-08-01,completed
+f30842cc-2784-567b-a3c0-5b3a5ed52c56,a4e521b4-ec04-5fa6-9574-7acab11def65,P04,"Apartment S+5, Bachupally [SYNTHETIC]",apartment,6,0,42000,standard,rcc_frame,HYD-North,turnkey,2021-11-01,2024-01-01,completed
+94d1aa7b-719f-59b1-8002-49d0f622c5c8,a4e521b4-ec04-5fa6-9574-7acab11def65,P05,"Villa, Tellapur [SYNTHETIC]",villa,2,0,3800,premium,rcc_frame,HYD-West,turnkey,2022-01-15,2023-02-15,completed
+92083faa-973d-5118-a381-a4bacef6c979,a4e521b4-ec04-5fa6-9574-7acab11def65,P06,"Independent house, Uppal [SYNTHETIC]",independent_house,1,0,1800,standard,load_bearing,HYD-East,turnkey,2022-03-01,2023-01-01,completed
+9b899ed5-7c35-50c9-9a6e-1cae2be72e42,a4e521b4-ec04-5fa6-9574-7acab11def65,P07,"Apartment S+4, Miyapur [SYNTHETIC]",apartment,5,0,30000,standard,rcc_frame,HYD-West,labour_only,2022-05-01,2024-05-01,completed
+58d6dcbe-a29c-50a3-a2f7-dd8f72c0c603,a4e521b4-ec04-5fa6-9574-7acab11def65,P08,"Villa, Shamshabad [SYNTHETIC]",villa,2,0,3200,standard,rcc_frame,HYD-South,turnkey,2022-07-01,2023-08-01,completed
+760754d7-87a5-547c-8c0e-da825bc827aa,a4e521b4-ec04-5fa6-9574-7acab11def65,P09,"Villa, Gandipet [SYNTHETIC]",villa,3,0,6400,luxury,rcc_frame,HYD-West,turnkey,2022-10-01,2024-01-01,completed
+8fc70862-a0a9-5a97-b5a3-0213196c8f1a,a4e521b4-ec04-5fa6-9574-7acab11def65,P10,"Apartment S+5, LB Nagar [SYNTHETIC]",apartment,6,0,48000,premium,rcc_frame,HYD-East,turnkey,2023-01-01,2025-03-01,completed
+ab4c35ae-f02e-53c9-95de-3c6ce3598942,a4e521b4-ec04-5fa6-9574-7acab11def65,P11,"Independent house, Bowenpally [SYNTHETIC]",independent_house,2,0,3100,premium,rcc_frame,HYD-North,turnkey,2023-03-01,2024-02-01,completed
+8e1f66c0-20de-55f5-8606-e3ec8f6cbc5c,a4e521b4-ec04-5fa6-9574-7acab11def65,P12,"Villa, Kollur [SYNTHETIC]",villa,2,0,4600,premium,rcc_frame,HYD-West,turnkey,2023-06-01,2024-07-01,completed
+48ca2f6f-ebb8-5770-a70d-3755ca7252ac,a4e521b4-ec04-5fa6-9574-7acab11def65,P13,"Apartment S+4, Adibatla [SYNTHETIC]",apartment,5,0,26000,standard,rcc_frame,HYD-South,labour_only,2023-08-01,2025-07-01,completed
+be6356ad-a420-5fd4-a9ce-ebc0314c4fa2,a4e521b4-ec04-5fa6-9574-7acab11def65,P14,"Apartment S+5, Kondapur [SYNTHETIC]",apartment,6,0,60000,premium,rcc_frame,HYD-West,turnkey,2023-11-01,2026-02-01,completed
+769d96eb-3910-5f7f-a0db-cd65fb69ad47,a4e521b4-ec04-5fa6-9574-7acab11def65,P15,"Villa, Mokila [SYNTHETIC]",villa,2,0,5200,luxury,rcc_frame,HYD-West,turnkey,2024-02-01,2025-03-01,completed
+e044e91c-23f5-58a2-a825-433967d77280,a4e521b4-ec04-5fa6-9574-7acab11def65,P16,"Villa, Kokapet B (live) [SYNTHETIC]",villa,2,0,4800,premium,rcc_frame,HYD-West,turnkey,2026-03-01,2027-02-01,in_progress

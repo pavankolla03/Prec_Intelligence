@@ -1,0 +1,54 @@
+id = "MAT-002"
+version = 1
+title = "Unaccounted material (received - issued - counted stock)"
+module = "material"
+subject = "material"
+status = "approved"
+effective_from = "2026-01-01"
+owner = "Precision QS lead"
+description = """
+Store-ledger balance: what was received but is neither issued to work nor physically in stock.
+Typical causes: unrecorded issues, theft/pilferage, short supply accepted as full, duplicate GRNs.
+Only meaningful with a recent physical stock count.
+"""
+inputs = ["unaccounted_pct", "unaccounted_value_inr", "stock_age_days"]
+impact = "unaccounted_value_inr"
+recommendation = "{unaccounted_pct:.1%} of {material} received ({unaccounted_value_fmt}) is not accounted for by issues or the stock count.{dup_note} Verify GRNs against weighbridge/delivery challans, recount stock, and check gate-pass records."
+
+[[row]]
+label = "high: material quantity unaccounted"
+when = "stock_age_days <= 45 and unaccounted_pct > 0.02 and unaccounted_value_inr >= 100000"
+severity = "high"
+
+[[row]]
+label = "medium: above 1% of receipts"
+when = "stock_age_days <= 45 and unaccounted_pct > 0.01"
+severity = "medium"
+
+[[row]]
+label = "low: stock count is stale, balance unreliable"
+when = "stock_age_days > 45"
+severity = "low"
+
+[[test]]
+name = "2.5% and 1.5 lakh -> high"
+inputs = { unaccounted_pct = 0.025, unaccounted_value_inr = 150000, stock_age_days = 10 }
+expect_fired = true
+expect_severity = "high"
+
+[[test]]
+name = "1.5% -> medium"
+inputs = { unaccounted_pct = 0.015, unaccounted_value_inr = 30000, stock_age_days = 10 }
+expect_fired = true
+expect_severity = "medium"
+
+[[test]]
+name = "stale count -> low"
+inputs = { unaccounted_pct = 0.005, unaccounted_value_inr = 5000, stock_age_days = 60 }
+expect_fired = true
+expect_severity = "low"
+
+[[test]]
+name = "balanced -> no alert"
+inputs = { unaccounted_pct = 0.005, unaccounted_value_inr = 5000, stock_age_days = 10 }
+expect_fired = false

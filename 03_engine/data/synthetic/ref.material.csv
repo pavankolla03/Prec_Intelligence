@@ -1,0 +1,15 @@
+material_id,material_code,class_code,name,base_uom,spec,kg_per_bag,kg_per_m,density_t_per_m3
+e0369981-f620-5a0c-b1ed-ba1646c46246,CEM-OPC53,CEMENT,OPC 53 grade cement,kg,"{""cement_type"": ""OPC"", ""cement_grade"": 53}",50.0,,1.44
+69e74b67-f6b7-5aed-aec4-0c56901af22d,STL-FE500D,STEEL.REBAR,TMT bar Fe500D (all diameters),kg,"{""steel_grade"": ""Fe500D""}",,,7.85
+3ad6c41a-01bd-545a-8d16-df57e936d7e2,STL-FE500D-08,STEEL.REBAR,TMT bar Fe500D 8 mm,kg,"{""steel_grade"": ""Fe500D"", ""dia_mm"": 8}",,0.3946,7.85
+94d67f4b-c04f-5331-9844-08bf6bc610df,STL-FE500D-10,STEEL.REBAR,TMT bar Fe500D 10 mm,kg,"{""steel_grade"": ""Fe500D"", ""dia_mm"": 10}",,0.6165,7.85
+6c016aca-26ce-5e69-a10b-c620e47d37b9,STL-FE500D-12,STEEL.REBAR,TMT bar Fe500D 12 mm,kg,"{""steel_grade"": ""Fe500D"", ""dia_mm"": 12}",,0.8878,7.85
+ba2f5da4-9192-5f9f-9109-3a9f48848f55,STL-FE500D-16,STEEL.REBAR,TMT bar Fe500D 16 mm,kg,"{""steel_grade"": ""Fe500D"", ""dia_mm"": 16}",,1.5783,7.85
+d3096490-d1df-500a-a0cb-429296495c05,STL-FE500D-20,STEEL.REBAR,TMT bar Fe500D 20 mm,kg,"{""steel_grade"": ""Fe500D"", ""dia_mm"": 20}",,2.4662,7.85
+3f6bc5d2-b070-5105-b994-50c385f9379e,STL-FE500D-25,STEEL.REBAR,TMT bar Fe500D 25 mm,kg,"{""steel_grade"": ""Fe500D"", ""dia_mm"": 25}",,3.8534,7.85
+64514ff2-876a-588f-ac3e-4f6786e071aa,SND-MSAND,SAND.FINE,Manufactured sand (M-sand),m3,"{""sand_type"": ""manufactured""}",,,1.75
+2345988d-03aa-567f-b5a7-e35b6abc214d,AGG-20,AGGREGATE.COARSE,Coarse aggregate 20 mm,m3,"{""agg_size_mm"": 20}",,,1.5
+8ae82159-7db5-504f-b84b-e6181ceb800c,BRK-RED,MASONRY.BRICK,Red clay brick (traditional size),nos,"{""brick_type"": ""red""}",,,
+ad2a772d-1ea4-5158-a64a-5a57327de60c,BLK-AAC-200,MASONRY.BLOCK,AAC block 600x200x200,nos,"{""block_type"": ""aac"", ""block_thk_mm"": 200}",,,
+95749ae5-2e62-5e39-89c7-cc65c0d87fb6,RMC-M25,CONCRETE.RMC,Ready-mix concrete M25,m3,"{""concrete_grade"": ""M25""}",,,2.4
+4a198a7d-c543-5781-acd4-4eefeccc4e54,TIL-VIT-600,FINISH.TILE,Vitrified tile 600x600,m2,"{""tile_type"": ""vitrified"", ""tile_size"": ""600x600""}",,,

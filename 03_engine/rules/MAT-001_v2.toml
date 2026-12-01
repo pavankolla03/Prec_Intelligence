@@ -1,0 +1,59 @@
+id = "MAT-001"
+version = 2
+title = "Material consumption above the approved norm"
+module = "material"
+subject = "material"
+status = "approved"
+effective_from = "2026-01-01"
+owner = "Precision QS lead"
+description = """
+Compares site issues with theoretical consumption (executed quantities x engineering norms) and the
+material's allowable tolerance (CPWD GCC 2023 Cl.38 for cement/steel; site-control assumptions for
+others). Severity escalates with rupee impact and with comparison to the historical benchmark (P75).
+"""
+inputs = ["wastage_pct", "allowable_pct", "excess_value_inr", "benchmark_p75_wastage_pct"]
+impact = "excess_value_inr"
+recommendation = "Issued {material} is {wastage_pct:.1%} above theoretical (tolerance {allowable_pct:.1%}; 3 in 4 past projects stayed below {benchmark_p75_wastage_pct:.1%}). Excess ≈ {excess_value_fmt}. Reconcile issue slips with measurement-book quantities, check cutting/bending yard practice (steel) or batching (cement), storage and pilferage. Recover from the contractor if the contract has a consumption clause."
+
+[[row]]
+label = "critical: far above tolerance with large rupee impact"
+when = "excess_value_inr >= 500000 and wastage_pct > allowable_pct + 0.03"
+severity = "critical"
+
+[[row]]
+label = "high: above tolerance with material rupee impact"
+when = "excess_value_inr >= 200000 and wastage_pct > allowable_pct"
+severity = "high"
+
+[[row]]
+label = "medium: above tolerance and worse than 3 in 4 past projects"
+when = "wastage_pct > allowable_pct and wastage_pct > benchmark_p75_wastage_pct"
+severity = "medium"
+
+[[row]]
+label = "low: above tolerance"
+when = "wastage_pct > allowable_pct"
+severity = "low"
+
+[[test]]
+name = "steel 9% vs 5% tolerance, 6 lakh excess -> critical"
+inputs = { wastage_pct = 0.09, allowable_pct = 0.05, excess_value_inr = 600000, benchmark_p75_wastage_pct = 0.06 }
+expect_fired = true
+expect_severity = "critical"
+
+[[test]]
+name = "6% vs 5%, 2.5 lakh -> high"
+inputs = { wastage_pct = 0.06, allowable_pct = 0.05, excess_value_inr = 250000, benchmark_p75_wastage_pct = 0.07 }
+expect_fired = true
+expect_severity = "high"
+
+[[test]]
+name = "worse than benchmark, small value -> medium"
+inputs = { wastage_pct = 0.065, allowable_pct = 0.05, excess_value_inr = 50000, benchmark_p75_wastage_pct = 0.06 }
+expect_fired = true
+expect_severity = "medium"
+
+[[test]]
+name = "within tolerance -> no alert"
+inputs = { wastage_pct = 0.04, allowable_pct = 0.05, excess_value_inr = 0, benchmark_p75_wastage_pct = 0.05 }
+expect_fired = false

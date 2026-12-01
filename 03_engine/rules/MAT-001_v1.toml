@@ -1,0 +1,23 @@
+id = "MAT-001"
+version = 1
+title = "Material consumption above the approved norm"
+module = "material"
+subject = "material"
+status = "retired"            # superseded by v2 (added rupee-impact tiers and benchmark comparison)
+effective_from = "2025-01-01"
+owner = "Precision QS lead"
+description = "First version: flagged any wastage above a flat 5%. Retired because it ignored material-specific CPWD tolerances."
+inputs = ["wastage_pct"]
+impact = ""
+recommendation = "Investigate consumption of {material}."
+
+[[row]]
+label = "above flat 5%"
+when = "wastage_pct > 0.05"
+severity = "medium"
+
+[[test]]
+name = "6% fires"
+inputs = { wastage_pct = 0.06 }
+expect_fired = true
+expect_severity = "medium"

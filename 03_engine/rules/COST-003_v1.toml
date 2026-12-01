@@ -1,0 +1,38 @@
+id = "COST-003"
+version = 1
+title = "Probability of exceeding the approved budget"
+module = "risk"
+subject = "project"
+status = "approved"
+effective_from = "2026-01-01"
+owner = "Precision cost controller"
+description = "Uses the calibrated Bayesian forecast (reference-class prior + CPI evidence) rather than CPI alone."
+inputs = ["prob_over_budget", "prob_over_contingency", "eac_p50_inr", "bac_inr"]
+impact = "max(0, eac_p50_inr - bac_inr)"
+recommendation = "Probability the final cost exceeds the approved budget is {prob_over_budget:.0%}; probability it also consumes the full contingency is {prob_over_contingency:.0%} (P50 {eac_p50_fmt}, P90 {eac_p90_fmt}). Inform the owner now; prepare a budget revision with scope/cost options."
+
+[[row]]
+label = "critical: contingency likely exhausted"
+when = "prob_over_contingency >= 0.5"
+severity = "critical"
+
+[[row]]
+label = "high: overrun very likely"
+when = "prob_over_budget >= 0.8"
+severity = "high"
+
+[[row]]
+label = "medium: overrun more likely than not"
+when = "prob_over_budget >= 0.5"
+severity = "medium"
+
+[[test]]
+name = "contingency exhausted -> critical"
+inputs = { prob_over_budget = 0.95, prob_over_contingency = 0.6, eac_p50_inr = 11000000, bac_inr = 10000000 }
+expect_fired = true
+expect_severity = "critical"
+
+[[test]]
+name = "40% -> no alert"
+inputs = { prob_over_budget = 0.4, prob_over_contingency = 0.1, eac_p50_inr = 9900000, bac_inr = 10000000 }
+expect_fired = false

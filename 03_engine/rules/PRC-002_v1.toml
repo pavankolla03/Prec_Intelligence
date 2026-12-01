@@ -1,0 +1,28 @@
+id = "PRC-002"
+version = 1
+title = "Possible duplicate invoice / GRN"
+module = "procurement"
+subject = "invoice_line"
+status = "approved"
+effective_from = "2026-01-01"
+owner = "Precision procurement analyst"
+description = "Same supplier + same document number recorded more than once, or same supplier + same amount within 3 days."
+inputs = ["duplicate_count", "amount_inr"]
+impact = "amount_inr * (duplicate_count - 1)"
+recommendation = "Document {doc_no} from {supplier} ({material}, {amount_fmt}) appears {duplicate_count} times. Hold payment of the duplicate, verify against the delivery challan and the accounts payable ledger (Tally voucher)."
+
+[[row]]
+label = "high: duplicate of material value"
+when = "duplicate_count >= 2 and amount_inr >= 50000"
+severity = "high"
+
+[[row]]
+label = "medium: duplicate"
+when = "duplicate_count >= 2"
+severity = "medium"
+
+[[test]]
+name = "duplicate 2 lakh -> high"
+inputs = { duplicate_count = 2, amount_inr = 200000 }
+expect_fired = true
+expect_severity = "high"

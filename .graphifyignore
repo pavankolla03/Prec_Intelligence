@@ -1,0 +1,6 @@
+# graph the project knowledge, not vendored code or generated output
+third_party/
+04_report/
+03_engine/out/
+graphify-out/
+mvp/var/

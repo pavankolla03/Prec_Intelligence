@@ -1,0 +1,36 @@
+id = "PRC-001"
+version = 1
+title = "Purchase rate far above peer benchmark"
+module = "procurement"
+subject = "invoice_line"
+status = "approved"
+effective_from = "2026-01-01"
+owner = "Precision procurement analyst"
+description = """
+Rate divided by the material's market price index (removes the market trend), compared with all
+historical purchases of the same material using the modified z-score (Iglewicz & Hoaglin, |z| > 3.5).
+"""
+inputs = ["robust_z", "excess_paid_inr"]
+impact = "excess_paid_inr"
+recommendation = "Invoice {doc_no} ({material}, {supplier}) is priced {robust_z:.1f} robust SDs above the index-adjusted peer median: ≈ {excess_paid_fmt} paid above benchmark. Check quotation, approved rate contract and any quality/grade difference; seek credit note."
+
+[[row]]
+label = "high: outlier with material overpayment"
+when = "robust_z >= 3.5 and excess_paid_inr >= 25000"
+severity = "high"
+
+[[row]]
+label = "medium: price outlier"
+when = "robust_z >= 3.5"
+severity = "medium"
+
+[[test]]
+name = "z 6, 40k -> high"
+inputs = { robust_z = 6.0, excess_paid_inr = 40000 }
+expect_fired = true
+expect_severity = "high"
+
+[[test]]
+name = "z 2 -> no alert"
+inputs = { robust_z = 2.0, excess_paid_inr = 5000 }
+expect_fired = false

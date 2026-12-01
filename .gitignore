@@ -1,0 +1,26 @@
+# ---- environments, caches, secrets
+.venv/
+**/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+# ---- generated
+03_engine/out/db/
+mvp/var/
+graphify-out/
+# ---- third-party reference clones (fetch with scripts/pull_third_party.sh)
+third_party/
+# ---- client-confidential material: kept local because this repository is PUBLIC
+00_brief/
+02_blueprint/
+04_report/
+reports/
+research_notes/
+RESUME.md
+03_engine/tests/fixtures/deck_tvm_series.json

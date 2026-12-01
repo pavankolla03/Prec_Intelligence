@@ -1,0 +1,14 @@
+cost_code,parent_code,path,name,cost_type,sort_order
+01.SUB,,CBS.01_SUB,Substructure & foundations,mixed,1
+02.CONC,,CBS.02_CONC,Superstructure concrete,mixed,2
+03.STEEL,,CBS.03_STEEL,Reinforcement steel,material,3
+04.MAS,,CBS.04_MAS,Masonry,mixed,4
+05.PLAS,,CBS.05_PLAS,Plastering,mixed,5
+06.FLR,,CBS.06_FLR,Flooring & tiling,mixed,6
+07.DW,,CBS.07_DW,"Doors, windows & joinery",subcontract,7
+08.PLB,,CBS.08_PLB,Plumbing & sanitary,subcontract,8
+09.ELE,,CBS.09_ELE,Electrical,subcontract,9
+10.FIN,,CBS.10_FIN,Painting & finishes,mixed,10
+11.WPF,,CBS.11_WPF,Waterproofing,subcontract,11
+12.EXT,,CBS.12_EXT,External works,mixed,12
+13.PRE,,CBS.13_PRE,Preliminaries & site overheads,overhead,13

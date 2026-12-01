@@ -1,0 +1,42 @@
+id = "SCH-003"
+version = 1
+title = "Critical-path activity delayed"
+module = "schedule"
+subject = "activity"
+status = "approved"
+effective_from = "2026-01-01"
+owner = "Precision planning lead"
+description = """
+A critical activity's forecast finish (CPM status update at the data date) is later than baseline.
+Outputs the downstream activities affected and the cheapest recovery found by time-cost crashing.
+Crashing is a proposal: curing times, safety and quality constraints need engineering approval.
+"""
+inputs = ["is_critical", "activity_delay_days", "project_delay_days", "recovery_cost_inr"]
+impact = "recovery_cost_inr"
+recommendation = "{activity} is critical and forecast {activity_delay_days:.0f} days late; completion moves {project_delay_days:.0f} days. Affected next: {downstream}. Cheapest recovery found: {recovery_plan} ({recovered_days:.0f} days for {recovery_cost_fmt}; time-related site overheads saved ≈ {overhead_saving_fmt}). Compare with liquidated damages and client commitments before approving."
+
+[[row]]
+label = "high: completion slips 10+ days"
+when = "is_critical and project_delay_days >= 10"
+severity = "high"
+
+[[row]]
+label = "medium: completion slips 5+ days"
+when = "is_critical and project_delay_days >= 5"
+severity = "medium"
+
+[[row]]
+label = "low: critical activity slipping"
+when = "is_critical and activity_delay_days >= 3"
+severity = "low"
+
+[[test]]
+name = "slip 20 days -> high"
+inputs = { is_critical = true, activity_delay_days = 25, project_delay_days = 20, recovery_cost_inr = 150000 }
+expect_fired = true
+expect_severity = "high"
+
+[[test]]
+name = "non-critical -> no alert"
+inputs = { is_critical = false, activity_delay_days = 25, project_delay_days = 0, recovery_cost_inr = 0 }
+expect_fired = false

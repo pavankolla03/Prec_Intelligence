@@ -1,0 +1,17 @@
+activity_uid,schedule_version_id,activity_id,name,cost_code,original_duration_days,remaining_duration_days,pct_complete,actual_start,actual_finish,crash_days_max,crash_cost_per_day_inr
+404626e7-ad31-5e55-affc-dea459e9b153,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A01,Mobilisation & excavation,01.SUB,20,0,1.0,2026-03-01,2026-03-23,0,
+c19e9696-cecc-571b-9bd4-9d5acdae4736,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A02,"Foundations: PCC, footings, pedestals",01.SUB,30,0,1.0,2026-03-23,2026-04-26,0,
+5bab900a-48ee-56a9-baa4-cbd691a45854,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A03,Plinth beam & backfilling,01.SUB,15,0,1.0,2026-04-26,2026-05-13,0,
+c3bf8912-8acf-542f-b036-2f28164bd073,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A04,Ground-floor columns & slab,02.CONC,30,0,1.0,2026-05-13,2026-06-15,0,
+c387b382-0064-56f3-9ab1-159fdd6aca54,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A05,First-floor columns & slab,02.CONC,28,0,1.0,2026-06-15,2026-07-17,0,
+2c687bae-d3b9-5d6d-bdf3-a97a68e741ff,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A06,Second-floor columns & slab,02.CONC,28,0,1.0,2026-07-17,2026-08-18,0,
+3e3171ae-ecc5-535e-9ce5-f18316c3bd78,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A07,Terrace slab & headroom,02.CONC,20,0,1.0,2026-08-18,2026-09-09,0,
+f4fec99f-4f42-5da8-a118-2edecae3be3e,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A08,"Masonry, all floors",04.MAS,60,0,1.0,2026-07-19,2026-10-02,0,
+5b657ef4-30e2-52a7-997a-cecad75033e1,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A09,Concealed electrical & plumbing,09.ELE,50,0,1.0,2026-08-23,2026-10-27,0,
+04d8447b-f655-5607-a5e7-f320a48f8e0e,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A10,Internal plastering,05.PLAS,45,20,0.6,2026-10-02,,8,9000
+9867f28f-b3d4-5b61-a4dd-0cc727f8c15f,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A11,Waterproofing: toilets & terrace,11.WPF,15,0,1.0,2026-09-09,2026-09-27,0,
+9bfca8be-cd5d-5e96-a128-3c1fe2d96b88,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A12,External plastering,05.PLAS,35,12,0.7,2026-10-02,,4,6000
+936e68ca-37f7-5576-9b66-555c5545153d,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A13,Flooring & tiling,06.FLR,40,40,0.0,,,6,14000
+cbba1041-305c-5d64-848e-5e65c224814e,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A14,Doors & windows,07.DW,25,25,0.0,,,5,12000
+204bcecc-ab89-5bf7-9304-d390ff490678,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A15,Painting & finishes,10.FIN,35,35,0.0,,,6,7000
+6fd2b7dc-7bbc-5d02-85c5-f84e8c67d6c7,c34874f2-b475-5ecb-bc63-11bf8b8937c4,A16,"External works, snagging & handover",12.EXT,25,25,0.0,,,5,10000

@@ -1,0 +1,221 @@
+# Precision consumption norms — starter set v1 (status: draft until a QS signs off)
+#
+# Every norm is a configurable baseline, tagged ASSUMPTION until calibrated on the client's own mix
+# designs, BBS and measured consumption. Sources come from research note R10
+# (research_notes/Precision Intelligence research/R10_india_norms_wastage.md):
+#  - CPWD DSR 2023 Vol II cement coefficients (CM 1:4 = 380 kg/m3 mortar, CM 1:6 = 250 kg/m3,
+#    PCC 1:2:4 = 320 kg/m3, RCC 1:1.5:3 = 400 kg/m3, brickwork CM 1:6 = 62.5 kg/m3,
+#    12 mm plaster 1:4 = 5.47 q per 100 m2)
+#  - CPWD GCC 2023 Clause 38 / Schedule F: permissible variation cement ±2% (works > Rs 25 lakh),
+#    steel ±2% over a theoretical quantity that already includes 3% cutting wastage (≈5% over BBS)
+#  - IS 10067:1982 material constants (exclude wastage) — e.g. 473 traditional bricks per m3
+# Sand/aggregate quantities are CALCULATED from the mix proportion and the cement quantity
+# (cement loose bulk density 1440 kg/m3). Allowances for sand, aggregate, bricks, blocks and tiles
+# are ASSUMPTIONS: CPWD allows nil for contractor-supplied materials, so these are site-control
+# thresholds, not contract terms.
+
+name = "precision-norms"
+version = "1.0"
+status = "draft"
+
+[[activity]]
+code = "PCC_124"
+name = "PCC 1:2:4 site-batched"
+unit = "m3"
+cost_code = "01.SUB"
+
+[[activity]]
+code = "RCC_M20_SITE"
+name = "RCC 1:1.5:3 (nominal M20) site-batched"
+unit = "m3"
+cost_code = "02.CONC"
+
+[[activity]]
+code = "RCC_M25_RMC"
+name = "RCC M25 ready-mix concrete"
+unit = "m3"
+cost_code = "02.CONC"
+
+[[activity]]
+code = "REBAR_FE500D"
+name = "Reinforcement Fe500D as per BBS"
+unit = "kg"
+cost_code = "03.STEEL"
+
+[[activity]]
+code = "BRICK_CM16"
+name = "Brick masonry, red clay bricks, CM 1:6"
+unit = "m3"
+cost_code = "04.MAS"
+
+[[activity]]
+code = "AAC_200_CM16"
+name = "AAC block masonry 600x200x200, CM 1:6 joints"
+unit = "m3"
+cost_code = "04.MAS"
+
+[[activity]]
+code = "PLASTER_12_CM14"
+name = "12 mm cement plaster 1:4"
+unit = "m2"
+cost_code = "05.PLAS"
+
+[[activity]]
+code = "TILE_VIT_600"
+name = "Vitrified floor tiles 600x600"
+unit = "m2"
+cost_code = "06.FLR"
+
+# ---------------------------------------------------------------- norms (qty per unit of work, in material base unit)
+[[norm]]
+activity = "PCC_124"
+material = "CEM-OPC53"
+qty = 320.0
+uom = "kg"
+allowable_wastage_pct = 2.0
+kind = "ASSUMPTION"
+source = "CPWD DSR 2023 Vol II: PCC 1:2:4 = 320 kg/m3; tolerance CPWD GCC 2023 Cl.38 (±2%)"
+
+[[norm]]
+activity = "PCC_124"
+material = "SND-MSAND"
+qty = 0.444
+uom = "m3"
+allowable_wastage_pct = 5.0
+kind = "ASSUMPTION"
+source = "Calculated: 2 x (320/1440) m3; allowance is a site-control assumption"
+
+[[norm]]
+activity = "PCC_124"
+material = "AGG-20"
+qty = 0.889
+uom = "m3"
+allowable_wastage_pct = 3.0
+kind = "ASSUMPTION"
+source = "Calculated: 4 x (320/1440) m3; allowance is a site-control assumption"
+
+[[norm]]
+activity = "RCC_M20_SITE"
+material = "CEM-OPC53"
+qty = 400.0
+uom = "kg"
+allowable_wastage_pct = 2.0
+kind = "ASSUMPTION"
+source = "CPWD DSR 2023 Vol II: RCC 1:1.5:3 = 400 kg/m3; tolerance CPWD GCC 2023 Cl.38 (±2%)"
+
+[[norm]]
+activity = "RCC_M20_SITE"
+material = "SND-MSAND"
+qty = 0.417
+uom = "m3"
+allowable_wastage_pct = 5.0
+kind = "ASSUMPTION"
+source = "Calculated: 1.5 x (400/1440) m3"
+
+[[norm]]
+activity = "RCC_M20_SITE"
+material = "AGG-20"
+qty = 0.833
+uom = "m3"
+allowable_wastage_pct = 3.0
+kind = "ASSUMPTION"
+source = "Calculated: 3 x (400/1440) m3"
+
+[[norm]]
+activity = "RCC_M25_RMC"
+material = "RMC-M25"
+qty = 1.0
+uom = "m3"
+allowable_wastage_pct = 2.0
+kind = "ASSUMPTION"
+source = "Ready-mix delivered = placed volume; 2% for pump/line losses and over-ordering (assumption)"
+
+[[norm]]
+activity = "REBAR_FE500D"
+material = "STL-FE500D"
+qty = 1.0
+uom = "kg"
+allowable_wastage_pct = 5.0
+kind = "ASSUMPTION"
+source = "CPWD GCC 2023 Cl.38: theoretical incl. 3% cutting wastage, ±2% variation => ~5% over BBS"
+
+[[norm]]
+activity = "BRICK_CM16"
+material = "BRK-RED"
+qty = 473.0
+uom = "nos"
+allowable_wastage_pct = 3.0
+kind = "ASSUMPTION"
+source = "IS 10067:1982 traditional bricks per m3 (excl. wastage), as reported in R6; replace with count from the client's brick size"
+
+[[norm]]
+activity = "BRICK_CM16"
+material = "CEM-OPC53"
+qty = 62.5
+uom = "kg"
+allowable_wastage_pct = 2.0
+kind = "ASSUMPTION"
+source = "CPWD DSR 2023 Vol II: brickwork CM 1:6 = 62.5 kg/m3 (non-modular bricks)"
+
+[[norm]]
+activity = "BRICK_CM16"
+material = "SND-MSAND"
+qty = 0.26
+uom = "m3"
+allowable_wastage_pct = 5.0
+kind = "ASSUMPTION"
+source = "Calculated: 0.25 m3 mortar/m3 (62.5/250) x 6 x (250/1440) m3 sand per m3 mortar"
+
+[[norm]]
+activity = "AAC_200_CM16"
+material = "BLK-AAC-200"
+qty = 37.2
+uom = "nos"
+allowable_wastage_pct = 3.0
+kind = "ASSUMPTION"
+source = "Calculated from geometry: 1/((0.60+0.01)(0.20+0.01)(0.20+0.01)) blocks per m3 with 10 mm joints"
+
+[[norm]]
+activity = "AAC_200_CM16"
+material = "CEM-OPC53"
+qty = 26.8
+uom = "kg"
+allowable_wastage_pct = 2.0
+kind = "ASSUMPTION"
+source = "Calculated: joint mortar 1 - 37.2 x 0.024 = 0.107 m3/m3 x 250 kg/m3 (DSR CM 1:6)"
+
+[[norm]]
+activity = "AAC_200_CM16"
+material = "SND-MSAND"
+qty = 0.111
+uom = "m3"
+allowable_wastage_pct = 5.0
+kind = "ASSUMPTION"
+source = "Calculated: 0.107 m3 mortar x 6 x (250/1440)"
+
+[[norm]]
+activity = "PLASTER_12_CM14"
+material = "CEM-OPC53"
+qty = 5.47
+uom = "kg"
+allowable_wastage_pct = 2.0
+kind = "ASSUMPTION"
+source = "CPWD DSR 2023 Vol II: 12 mm plaster 1:4 = 5.47 q per 100 m2"
+
+[[norm]]
+activity = "PLASTER_12_CM14"
+material = "SND-MSAND"
+qty = 0.0152
+uom = "m3"
+allowable_wastage_pct = 5.0
+kind = "ASSUMPTION"
+source = "Calculated: (5.47/380) m3 mortar per m2 x 4 x (380/1440)"
+
+[[norm]]
+activity = "TILE_VIT_600"
+material = "TIL-VIT-600"
+qty = 1.0
+uom = "m2"
+allowable_wastage_pct = 5.0
+kind = "ASSUMPTION"
+source = "Laid area = tile area; 5% cutting/breakage allowance (assumption; calibrate by room geometry)"

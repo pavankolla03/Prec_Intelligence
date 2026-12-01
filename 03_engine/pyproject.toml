@@ -1,0 +1,17 @@
+[project]
+name = "pi-engine"
+version = "0.2.0"
+description = "Precision Intelligence reference engine: deterministic-first, offline construction cost/material/schedule intelligence (no LLM, no AI API)"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy>=2.0",      # BSD-3: Monte Carlo
+  "scipy>=1.11",     # BSD-3: MILP via bundled HiGHS (MIT)
+  "sqlalchemy>=2.0", # MIT: read-only SQL sync (any dialect)
+  "defusedxml>=0.7", # PSF: safe parsing of client MSPDI XML
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

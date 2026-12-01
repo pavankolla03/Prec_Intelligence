@@ -1,0 +1,38 @@
+id = "DQ-001"
+version = 1
+title = "Data-quality gate for forecasts"
+module = "data_quality"
+subject = "project"
+status = "approved"
+effective_from = "2026-01-01"
+owner = "Precision data steward"
+description = "Forecasts are only as good as the data. Below the gate, forecasts are suppressed and only descriptive variances are shown."
+inputs = ["dq_score", "blocker_count"]
+impact = ""
+recommendation = "Data-quality score is {dq_score:.0f}/100. Resolve the open data issues (duplicates, missing rates, stale stock counts) before relying on forecasts."
+
+[[row]]
+label = "critical: forecasts suppressed"
+when = "dq_score < 60 or blocker_count > 0"
+severity = "critical"
+
+[[row]]
+label = "medium: forecasts published with a data warning"
+when = "dq_score < 80"
+severity = "medium"
+
+[[row]]
+label = "low: minor data issues open"
+when = "dq_score < 95"
+severity = "low"
+
+[[test]]
+name = "score 55 -> critical"
+inputs = { dq_score = 55, blocker_count = 0 }
+expect_fired = true
+expect_severity = "critical"
+
+[[test]]
+name = "score 100 -> no alert"
+inputs = { dq_score = 100, blocker_count = 0 }
+expect_fired = false

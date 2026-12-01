@@ -1,0 +1,33 @@
+id = "COST-001"
+version = 1
+title = "Cost-code overrun at current progress"
+module = "cost"
+subject = "cost_code"
+status = "approved"
+effective_from = "2026-01-01"
+owner = "Precision cost controller"
+description = "Cost-code CPI below threshold once the code has meaningful progress (avoids noise from first invoices)."
+inputs = ["cpi_code", "ac_inr", "overrun_inr", "pct_complete_code"]
+impact = "overrun_inr"
+recommendation = "{cost_code} has spent {overrun_fmt} more than the value of work done (CPI {cpi_code:.2f}). Check rate variance vs quantity variance, unapproved extra items and RA-bill measurements."
+
+[[row]]
+label = "high: CPI < 0.90 with material overrun"
+when = "pct_complete_code >= 0.1 and cpi_code < 0.90 and overrun_inr >= 500000"
+severity = "high"
+
+[[row]]
+label = "medium: CPI < 0.95"
+when = "pct_complete_code >= 0.1 and cpi_code < 0.95 and overrun_inr >= 100000"
+severity = "medium"
+
+[[test]]
+name = "CPI 0.85 at 50% -> high"
+inputs = { cpi_code = 0.85, ac_inr = 5000000, overrun_inr = 800000, pct_complete_code = 0.5 }
+expect_fired = true
+expect_severity = "high"
+
+[[test]]
+name = "too early -> no alert"
+inputs = { cpi_code = 0.85, ac_inr = 1000000, overrun_inr = 150000, pct_complete_code = 0.05 }
+expect_fired = false

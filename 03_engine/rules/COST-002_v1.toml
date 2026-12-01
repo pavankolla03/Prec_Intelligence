@@ -1,0 +1,48 @@
+id = "COST-002"
+version = 1
+title = "Project cost performance deteriorating"
+module = "cost"
+subject = "project"
+status = "approved"
+effective_from = "2026-01-01"
+owner = "Precision cost controller"
+description = """
+Project CPI below approved thresholds after 15% complete (Christensen & Heise 1993 found cumulative
+CPI usually stabilises after ~20% on DoD contracts; Henderson & Zwikael 2008 did not find this on
+commercial projects, so thresholds start conservative and are re-tuned on our own back-tests).
+"""
+inputs = ["cpi", "pct_complete", "eac_p50_inr", "bac_inr"]
+impact = "eac_p50_inr - bac_inr"
+recommendation = "CPI is {cpi:.3f} at {pct_complete:.0%} complete. Forecast final cost P50 {eac_p50_fmt} vs approved {bac_fmt}. Largest overruns to date: {top_codes}. Freeze discretionary scope, re-negotiate open packages, and review the cost-to-complete bottom-up."
+
+[[row]]
+label = "critical: CPI < 0.85"
+when = "pct_complete >= 0.15 and cpi < 0.85"
+severity = "critical"
+
+[[row]]
+label = "high: CPI < 0.90"
+when = "pct_complete >= 0.15 and cpi < 0.90"
+severity = "high"
+
+[[row]]
+label = "medium: CPI < 0.95"
+when = "pct_complete >= 0.15 and cpi < 0.95"
+severity = "medium"
+
+[[test]]
+name = "CPI 0.92 at 40% -> medium"
+inputs = { cpi = 0.92, pct_complete = 0.40, eac_p50_inr = 11000000, bac_inr = 10000000 }
+expect_fired = true
+expect_severity = "medium"
+
+[[test]]
+name = "CPI 0.80 -> critical"
+inputs = { cpi = 0.80, pct_complete = 0.40, eac_p50_inr = 12500000, bac_inr = 10000000 }
+expect_fired = true
+expect_severity = "critical"
+
+[[test]]
+name = "too early -> no alert"
+inputs = { cpi = 0.80, pct_complete = 0.10, eac_p50_inr = 12500000, bac_inr = 10000000 }
+expect_fired = false

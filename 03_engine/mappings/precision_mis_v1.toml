@@ -1,0 +1,73 @@
+# Declarative mapping: client MIS SQL database -> engine canonical records (read by pi_engine.sql_source).
+# SYNTHETIC demo mapping for the SQLite stand-in written by pi_engine.mis_synth. In production this file is written in
+# Phase 0 from the real schema (D16 §6) and versioned with the engine; changing it bumps mapping_version.
+# Only the columns listed here are ever SELECTed. Buyer personal data (mis_booking.buyer_name, buyer_phone) is
+# deliberately NOT mapped: DPDP data minimisation (D07). Buyers are referenced by booking_id only.
+
+[source]
+name = "Precision MIS (SYNTHETIC stand-in)"
+mapping_version = "1.0"
+
+[[table]]
+source = "mis_project"
+target = "project"
+key = ["proj_code"]
+watermark = "updated_at"
+columns = { proj_code = "proj_code", name = "proj_name", towers = "towers", units = "units", start_date = "start_dt" }
+
+[[table]]
+source = "mis_budget"
+target = "budget"
+key = ["proj_code", "version", "head_code", "location"]
+watermark = "updated_at"
+columns = { proj_code = "proj_code", version = "version", head_code = "head_code", location = "location", amount = "amount", approved_on = "approved_on" }
+
+[[table]]
+source = "mis_work_order"
+target = "work_order"
+key = ["wo_no"]
+watermark = "updated_at"
+columns = { wo_no = "wo_no", proj_code = "proj_code", vendor = "vendor", head_code = "head_code", location = "location", wo_date = "wo_date", wo_value = "wo_value", advance_pct = "advance_pct", credit_days = "credit_days", retention_pct = "retention_pct" }
+
+[[table]]
+source = "mis_bill"
+target = "bill"
+key = ["bill_no"]
+watermark = "updated_at"
+full_key_scan = true          # bills can be deleted at source (e.g. a duplicate entered in error)
+columns = { bill_no = "bill_no", wo_no = "wo_no", bill_date = "bill_date", gross = "gross", retention = "retention", adv_recovery = "adv_recovery", net = "net", certified = "certified" }
+
+[[table]]
+source = "mis_payment"
+target = "payment"
+key = ["pay_id"]
+watermark = "updated_at"
+columns = { pay_id = "pay_id", wo_no = "wo_no", bill_no = "bill_no", pay_date = "pay_date", amount = "amount", kind = "kind" }
+
+[[table]]
+source = "mis_booking"
+target = "booking"
+key = ["booking_id"]
+watermark = "updated_at"
+columns = { booking_id = "booking_id", proj_code = "proj_code", tower = "tower", unit_no = "unit_no", booking_date = "booking_date", value = "agreement_value", plan = "plan" }
+
+[[table]]
+source = "mis_payment_plan"
+target = "payment_plan"
+key = ["plan_code", "seq"]
+watermark = "updated_at"
+columns = { plan_code = "plan_code", seq = "seq", milestone = "milestone", pct = "pct", due_on = "due_on" }
+
+[[table]]
+source = "mis_collection"
+target = "collection"
+key = ["booking_id", "milestone"]
+watermark = "updated_at"
+columns = { booking_id = "booking_id", milestone = "milestone", due_date = "due_date", amount_due = "amount_due", received_date = "received_date", amount_received = "amount_received" }
+
+[[table]]
+source = "mis_fund_input"
+target = "fund_input"
+key = ["entry_id"]
+watermark = "updated_at"
+columns = { entry_id = "entry_id", entry_date = "entry_date", source = "source", amount = "amount" }

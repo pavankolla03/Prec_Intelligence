@@ -1,0 +1,9 @@
+activity_code,name,unit_of_work,cost_code,description
+PCC_124,PCC 1:2:4 site-batched,m3,01.SUB,
+RCC_M20_SITE,RCC 1:1.5:3 (nominal M20) site-batched,m3,02.CONC,
+RCC_M25_RMC,RCC M25 ready-mix concrete,m3,02.CONC,
+REBAR_FE500D,Reinforcement Fe500D as per BBS,kg,03.STEEL,
+BRICK_CM16,"Brick masonry, red clay bricks, CM 1:6",m3,04.MAS,
+AAC_200_CM16,"AAC block masonry 600x200x200, CM 1:6 joints",m3,04.MAS,
+PLASTER_12_CM14,12 mm cement plaster 1:4,m2,05.PLAS,
+TILE_VIT_600,Vitrified floor tiles 600x600,m2,06.FLR,

@@ -1,0 +1,33 @@
+id = "MAT-003"
+version = 1
+title = "Over-procurement against remaining requirement"
+module = "material"
+subject = "material"
+status = "approved"
+effective_from = "2026-01-01"
+owner = "Precision QS lead"
+description = "Stock on hand exceeds what the remaining work needs (with tolerance): cash tied up, storage loss and theft risk."
+inputs = ["surplus_pct_of_remaining", "surplus_value_inr"]
+impact = "surplus_value_inr"
+recommendation = "{material} on hand exceeds the remaining allowable requirement by {surplus_value_fmt}.{dup_note} Pause purchase orders, return or transfer surplus to another site, and tighten indent approval."
+
+[[row]]
+label = "medium: material cash tied up"
+when = "surplus_pct_of_remaining > 0.15 and surplus_value_inr >= 200000"
+severity = "medium"
+
+[[row]]
+label = "low: surplus above 15% of remaining need"
+when = "surplus_pct_of_remaining > 0.15"
+severity = "low"
+
+[[test]]
+name = "30% surplus, 5 lakh -> medium"
+inputs = { surplus_pct_of_remaining = 0.30, surplus_value_inr = 500000 }
+expect_fired = true
+expect_severity = "medium"
+
+[[test]]
+name = "small surplus -> no alert"
+inputs = { surplus_pct_of_remaining = 0.05, surplus_value_inr = 10000 }
+expect_fired = false
