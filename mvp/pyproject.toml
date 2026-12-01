@@ -7,7 +7,9 @@ dependencies = ["numpy>=2.0", "scipy>=1.11", "sqlalchemy>=2.0", "fastapi>=0.110"
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+# direct SQLite -> Postgres load for integrations/auto_ontology (otherwise it writes a CSV + .sql bundle)
+pg = ["psycopg[binary]>=3.1"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "integrations"]
 markers = ["live: calls a real LLM API (needs OPENROUTER_API_KEY); skipped otherwise"]

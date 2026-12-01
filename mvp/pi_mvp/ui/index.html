@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Precision Intelligence: cost, delivery and sales outlooks for construction projects, computed by deterministic engines.">
+  <title>Precision Intelligence</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/ui/styles.css">
+  <script src="/ui/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div class="brand-text">
+        <strong>Precision Intelligence</strong>
+        <span>Cost, delivery and sales outlooks from deterministic engines</span>
+      </div>
+    </div>
+    <div class="topbar-controls">
+      <label for="project-select" class="topbar-label">Project</label>
+      <select id="project-select" aria-describedby="project-note"></select>
+      <span id="status-chip" class="chip" role="status" aria-live="polite">Connecting…</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="tabs" role="tablist" aria-label="Sections" aria-orientation="vertical">
+      <button type="button" role="tab" id="tab-ask" aria-controls="panel-ask" data-tab="ask">Ask</button>
+      <button type="button" role="tab" id="tab-scenario" aria-controls="panel-scenario" data-tab="scenario">Scenario lab</button>
+      <button type="button" role="tab" id="tab-memory" aria-controls="panel-memory" data-tab="memory">Pattern memory</button>
+      <button type="button" role="tab" id="tab-sales" aria-controls="panel-sales" data-tab="sales">Sales</button>
+      <button type="button" role="tab" id="tab-loss" aria-controls="panel-loss" data-tab="loss">Loss</button>
+      <button type="button" role="tab" id="tab-delivery" aria-controls="panel-delivery" data-tab="delivery">Delivery</button>
+      <button type="button" role="tab" id="tab-ontology" aria-controls="panel-ontology" data-tab="ontology">Ontology</button>
+    </nav>
+
+    <main id="main" tabindex="-1">
+      <section class="project-strip" aria-label="Selected project">
+        <p id="project-note" class="project-note"></p>
+        <div id="project-cards" class="kpi-grid"></div>
+      </section>
+
+      <!-- Ask -->
+      <section id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" class="panel">
+        <header class="panel-head">
+          <h1>Ask</h1>
+          <p class="lede">Ask in plain words. The engines compute every number, and each answer is checked against their outputs.</p>
+        </header>
+        <form id="ask-form" class="card form-card" novalidate>
+          <label for="ask-input" class="field-label">Your question</label>
+          <textarea id="ask-input" rows="3" maxlength="2000" required
+                    placeholder="For example: will P15 hand over on time, and what would help?"></textarea>
+          <div class="chip-row" id="ask-examples" role="group" aria-label="Example questions"></div>
+          <div class="form-actions">
+            <button type="submit" class="btn primary" id="ask-submit">Ask</button>
+            <button type="button" class="btn ghost" id="ask-clear">Clear conversation</button>
+            <span class="hint">Ctrl or ⌘ + Enter to send</span>
+          </div>
+        </form>
+        <div id="ask-thread" class="thread" aria-live="polite"></div>
+        <details class="card disclosure" id="portfolio">
+          <summary>Portfolio overview</summary>
+          <div id="portfolio-body" class="disclosure-body" aria-live="polite"></div>
+        </details>
+      </section>
+
+      <!-- Scenario lab -->
+      <section id="panel-scenario" role="tabpanel" aria-labelledby="tab-scenario" class="panel" hidden>
+        <header class="panel-head">
+          <h1>Scenario lab</h1>
+          <p class="lede">Stress-test the remaining material cost for an external shock, then compare mitigation levers.</p>
+        </header>
+        <div class="two-col">
+          <form id="scn-text-form" class="card form-card" novalidate>
+            <label for="scn-text" class="field-label">Describe the shock in plain words</label>
+            <textarea id="scn-text" rows="3" maxlength="2000"
+                      placeholder="For example: a war pushes Brent up 40% from Jan 2027 for 6 months"></textarea>
+            <div class="chip-row" id="scn-examples" role="group" aria-label="Example scenarios"></div>
+            <div class="form-actions">
+              <button type="submit" class="btn primary">Parse and run</button>
+            </div>
+          </form>
+          <form id="scn-form" class="card form-card" novalidate>
+            <fieldset>
+              <legend class="field-label">Or set the shock directly</legend>
+              <div class="slider">
+                <label for="scn-brent">Brent crude change</label>
+                <input type="range" id="scn-brent" min="-50" max="150" step="5" value="30">
+                <output id="scn-brent-out" for="scn-brent">+30%</output>
+              </div>
+              <div class="slider">
+                <label for="scn-steel">Steel raw inputs change</label>
+                <input type="range" id="scn-steel" min="-50" max="100" step="5" value="15">
+                <output id="scn-steel-out" for="scn-steel">+15%</output>
+              </div>
+              <div class="slider">
+                <label for="scn-start">Shock starts</label>
+                <input type="month" id="scn-start" value="2027-01" min="2026-11" max="2028-12"
+                       pattern="\d{4}-\d{2}" placeholder="YYYY-MM">
+                <span class="slider-note">month</span>
+              </div>
+              <div class="slider">
+                <label for="scn-hold">Holds for</label>
+                <input type="range" id="scn-hold" min="0" max="18" step="1" value="6">
+                <output id="scn-hold-out" for="scn-hold">6 months</output>
+              </div>
+              <div class="slider">
+                <label for="scn-fade">Fades over</label>
+                <input type="range" id="scn-fade" min="0" max="12" step="1" value="4">
+                <output id="scn-fade-out" for="scn-fade">4 months</output>
+              </div>
+            </fieldset>
+            <div class="form-actions">
+              <button type="submit" class="btn primary">Run scenario</button>
+            </div>
+          </form>
+        </div>
+        <div id="scn-result" class="result" aria-live="polite"></div>
+      </section>
+
+      <!-- Pattern memory -->
+      <section id="panel-memory" role="tabpanel" aria-labelledby="tab-memory" class="panel" hidden>
+        <header class="panel-head">
+          <h1>Pattern memory</h1>
+          <p class="lede">Has this happened before, what did we do, and what worked? Search past situations and the lessons distilled from them.</p>
+        </header>
+        <form id="cases-form" class="card form-card inline-form" novalidate>
+          <div class="field">
+            <label for="cases-kind" class="field-label">Situation</label>
+            <select id="cases-kind"></select>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn primary">Find similar situations</button>
+          </div>
+        </form>
+        <div id="cases-result" class="result" aria-live="polite"></div>
+
+        <form id="mem-form" class="card form-card inline-form" novalidate>
+          <div class="field grow">
+            <label for="mem-q" class="field-label">Search the memory</label>
+            <input type="search" id="mem-q" maxlength="500" placeholder="For example: steel rate contract" required>
+          </div>
+          <div class="field">
+            <label for="mem-kind" class="field-label">Kind</label>
+            <select id="mem-kind"><option value="">Any kind</option></select>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn primary">Search</button>
+            <button type="button" class="btn ghost" id="mem-build">Rebuild memory</button>
+          </div>
+        </form>
+        <div id="mem-result" class="result" aria-live="polite"></div>
+      </section>
+
+      <!-- Sales -->
+      <section id="panel-sales" role="tabpanel" aria-labelledby="tab-sales" class="panel" hidden>
+        <header class="panel-head">
+          <h1>Sales</h1>
+          <p class="lede">Why flats sell fast or slow: attribute effects from a time-to-sale model, and the gap a tower or typology shows against the rest of the project.</p>
+        </header>
+        <form id="sales-form" class="card form-card inline-form" novalidate>
+          <div class="field">
+            <label for="sales-tower" class="field-label">Tower</label>
+            <select id="sales-tower"></select>
+          </div>
+          <div class="field">
+            <label for="sales-typology" class="field-label">Typology</label>
+            <select id="sales-typology"><option value="">Any typology</option></select>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn primary">Diagnose</button>
+          </div>
+        </form>
+        <div id="sales-result" class="result" aria-live="polite"></div>
+      </section>
+
+      <!-- Loss -->
+      <section id="panel-loss" role="tabpanel" aria-labelledby="tab-loss" class="panel" hidden>
+        <header class="panel-head with-action">
+          <div>
+            <h1>Loss outlook</h1>
+            <p class="lede">Forecast final cost by budget head, with P10/P50/P90 and early-warning flags.</p>
+          </div>
+          <button type="button" class="btn ghost" id="loss-refresh">Refresh</button>
+        </header>
+        <div id="loss-result" class="result" aria-live="polite"></div>
+      </section>
+
+      <!-- Delivery -->
+      <section id="panel-delivery" role="tabpanel" aria-labelledby="tab-delivery" class="panel" hidden>
+        <header class="panel-head with-action">
+          <div>
+            <h1>Delivery outlook</h1>
+            <p class="lede">Chance of handing over by the target date, the activities driving delay, and recovery levers.</p>
+          </div>
+          <button type="button" class="btn ghost" id="delivery-refresh">Refresh</button>
+        </header>
+        <div id="delivery-result" class="result" aria-live="polite"></div>
+      </section>
+
+      <!-- Ontology -->
+      <section id="panel-ontology" role="tabpanel" aria-labelledby="tab-ontology" class="panel" hidden>
+        <header class="panel-head">
+          <h1>Ontology</h1>
+          <p class="lede">Profile the source schema, then draft a semantic layer (business terms, relationships, metrics) for review. Drafts stay pending until certified.</p>
+        </header>
+        <div class="card form-card">
+          <div class="form-actions">
+            <button type="button" class="btn primary" id="onto-profile">Profile schema</button>
+            <button type="button" class="btn ghost" id="onto-draft">Draft semantic layer</button>
+          </div>
+        </div>
+        <div id="onto-result" class="result" aria-live="polite"></div>
+      </section>
+    </main>
+  </div>
+  <footer class="footer">
+    <p>All data shown is synthetic. Numbers come from the engines; the AI layer only routes questions and writes explanations.</p>
+  </footer>
+</body>
+</html>

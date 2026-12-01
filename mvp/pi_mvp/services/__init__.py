@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import importlib
 import json
+import logging
+
+log = logging.getLogger("pi_mvp.services")
 
 TOOL_SPECS: list[dict] = [
     {"name": "list_projects", "handler": "pi_mvp.services.portfolio:list_projects",
@@ -35,11 +38,12 @@ TOOL_SPECS: list[dict] = [
     {"name": "find_similar_cases", "handler": "pi_mvp.services.cases:find_similar_cases",
      "description": "Search past projects for similar situations: has this happened before, what was done, what "
                     "worked (outcomes by action) and the recorded takeaways. kind: steel-spike, slab-cycle-slip or "
-                    "sales-slowdown. If situation is omitted, the live project's current situation is used.",
+                    "sales-slowdown. If situation is omitted, the live project's current situation is used; for a "
+                    "hypothetical shock (for example after run_scenario) pass it in situation.",
      "parameters": {"type": "object", "properties": {
          "project_id": {"type": "string"},
          "kind": {"type": "string", "enum": ["steel-spike", "slab-cycle-slip", "sales-slowdown"]},
-         "situation": {"type": "object", "description": "Optional overrides: stage, steel_3m, brent_3m, cpi, spi, sales_vs_plan, collection_delay, labour_gap, monsoon"},
+         "situation": {"type": "object", "description": "Optional overrides: stage, steel_3m, brent_3m, cpi, spi, sales_vs_plan, collection_delay, labour_gap, monsoon. Changes are fractions: steel_3m 0.15 = steel +15% over 3 months (use a scenario's steel_inputs_change_pct / 100 and brent_change_pct / 100); monsoon 1 or 0."},
          "k": {"type": "integer", "default": 8}},
          "required": ["kind"], "additionalProperties": False}},
     {"name": "sales_diagnosis", "handler": "pi_mvp.services.sales:sales_diagnosis",
@@ -53,7 +57,8 @@ TOOL_SPECS: list[dict] = [
          "required": ["project_id"], "additionalProperties": False}},
     {"name": "delivery_outlook", "handler": "pi_mvp.services.delivery:delivery_outlook",
      "description": "Probability of handing over by the target date, P50/P80 finish, the activities driving delay "
-                    "(criticality), slip ratios learned from completed projects, and recovery levers.",
+                    "(criticality), slip ratios learned from completed projects, and recovery levers. Live projects only: for a "
+                    "completed project use list_projects (recorded dates) or loss_outlook (recorded final cost).",
      "parameters": {"type": "object", "properties": {"project_id": {"type": "string"},
                                                      "runs": {"type": "integer", "default": 2000}},
                     "required": ["project_id"], "additionalProperties": False}},
@@ -80,23 +85,70 @@ def _resolve(path: str):
     return getattr(importlib.import_module(mod), fn)
 
 
+_JSON_TYPES = {"string": "a string", "integer": "an integer", "number": "a number", "object": "a JSON object",
+               "boolean": "true or false", "array": "a list"}
+
+
+def _coerce(name: str, value, schema: dict):
+    """Check one argument against its JSON-schema type (and enum), and normalise harmless variants that models and
+    forms send: integral floats for integers (2000.0), numeric strings for numbers ("30"), enum values in another
+    case ("2bhk"). Returns the value to pass on; raises ValueError with a message the caller can act on."""
+    kind = schema.get("type")
+    if kind in ("integer", "number") and isinstance(value, str):
+        try:
+            value = float(value.strip().rstrip("%"))
+        except ValueError:
+            raise ValueError(f"argument {name!r} must be {_JSON_TYPES[kind]}") from None
+    if kind == "integer":
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"argument {name!r} must be {_JSON_TYPES[kind]}")
+    elif kind == "number":
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"argument {name!r} must be {_JSON_TYPES[kind]}")
+    elif kind == "string" and not isinstance(value, str):
+        raise ValueError(f"argument {name!r} must be {_JSON_TYPES[kind]}")
+    elif kind == "object" and not isinstance(value, dict):
+        raise ValueError(f"argument {name!r} must be {_JSON_TYPES[kind]}")
+    allowed = schema.get("enum")
+    if allowed and value not in allowed:
+        match = [a for a in allowed if isinstance(value, str) and a.lower() == value.strip().lower()]
+        if not match:
+            raise ValueError(f"argument {name!r} must be one of {allowed}")
+        value = match[0]
+    return value
+
+
 def call_tool(repo, settings, name: str, arguments: dict | None = None) -> dict:
-    """Validate the tool name and argument keys, call the handler, and return a JSON-serialisable dict.
-    Errors come back as {"tool": name, "error": "..."} so the agent can recover instead of crashing."""
+    """Validate the tool name, argument keys and argument types, call the handler, and return a JSON-serialisable
+    dict. Errors come back as {"tool": name, "error": "..."} so the agent can recover instead of crashing:
+    bad input (KeyError, ValueError, a wrong argument type) as a plain message; an unexpected failure inside a
+    handler also adds "internal": True, so the API can answer 500 instead of blaming the request. A missing handler
+    module (ImportError) is raised, so the API can answer 503."""
     spec = _BY_NAME.get(name)
     if spec is None:
         return {"tool": name, "error": f"unknown tool {name!r}; available: {sorted(_BY_NAME)}"}
-    args = dict(arguments or {})
-    allowed = set(spec["parameters"].get("properties", {}))
-    extra = sorted(set(args) - allowed)
+    args = {k: v for k, v in dict(arguments or {}).items() if v is not None}     # null means "not given"
+    props = spec["parameters"].get("properties", {})
+    extra = sorted(set(args) - set(props))
     if extra:
-        return {"tool": name, "error": f"unexpected arguments {extra}; allowed: {sorted(allowed)}"}
+        return {"tool": name, "error": f"unexpected arguments {extra}; allowed: {sorted(props)}"}
     missing = [r for r in spec["parameters"].get("required", []) if r not in args]
     if missing:
         return {"tool": name, "error": f"missing required arguments {missing}"}
     try:
+        args = {k: _coerce(k, v, props[k]) for k, v in args.items()}
+    except ValueError as e:
+        return {"tool": name, "error": f"ValueError: {e}"}
+    try:
         out = _resolve(spec["handler"])(repo, settings, **args)
-        json.dumps(out)                                     # must be serialisable
+        json.dumps(out)                                     # must be serialisable (the API maps NaN to null)
         return out
     except (KeyError, ValueError) as e:
         return {"tool": name, "error": f"{type(e).__name__}: {e}"}
+    except ImportError:
+        raise
+    except Exception as e:  # noqa: BLE001 - a failing handler must come back as a result, never crash the caller
+        log.exception("tool %s failed", name)
+        return {"tool": name, "error": f"{type(e).__name__}: {e}", "internal": True}

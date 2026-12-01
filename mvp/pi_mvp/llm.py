@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -62,12 +63,16 @@ class OpenRouterClient:
         self.timeout = timeout
         self.max_tokens = max_tokens
         self.audit_path = audit_path
+        # "deny" asks OpenRouter to use only providers that do not collect data; set PI_OR_DATA_COLLECTION="" to disable
+        self.data_collection = os.environ.get("PI_OR_DATA_COLLECTION", "deny") or None
         self._client = httpx.Client(timeout=timeout, transport=transport)
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None, model: str | None = None,
              json_mode: bool = False, temperature: float = 0.0, max_tokens: int | None = None) -> LLMResponse:
         body: dict = {"model": model or self.model, "messages": messages, "temperature": temperature,
                       "max_tokens": max_tokens or self.max_tokens}
+        if self.data_collection:                    # OpenRouter provider routing: skip providers that store data
+            body["provider"] = {"data_collection": self.data_collection}
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"

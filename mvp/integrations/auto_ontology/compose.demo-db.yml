@@ -1,0 +1,29 @@
+# Postgres 17 holding the synthetic demo data, as the SOURCE database for NVIDIA Auto Ontology.
+# Step 1 (once):  python integrations/auto_ontology/load_demo_to_postgres.py     # writes ./generated
+# Step 2:         docker compose -f integrations/auto_ontology/compose.demo-db.yml up -d --wait
+# The official image runs the files in /docker-entrypoint-initdb.d on first start only.
+# Demo credentials below are for this synthetic data on localhost; change them if the port is exposed.
+name: pi-demo-db
+
+services:
+  demo-db:
+    image: postgres:17
+    container_name: pi-demo-db
+    restart: "no"
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:-demo-change-me}
+      POSTGRES_DB: ccs_demo
+    ports:
+      - "127.0.0.1:${DEMO_DB_PORT:-5433}:5432"   # 5433 keeps clear of Auto Ontology's own Postgres on 5432
+    volumes:
+      - ./generated:/docker-entrypoint-initdb.d:ro
+      - demo_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo -d ccs_demo"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  demo_db_data:
