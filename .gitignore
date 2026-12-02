@@ -24,3 +24,5 @@ reports/
 research_notes/
 RESUME.md
 03_engine/tests/fixtures/deck_tvm_series.json
+# local tool config
+.claude/

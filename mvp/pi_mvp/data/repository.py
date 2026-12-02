@@ -21,12 +21,21 @@ def _months_between(a: date, b: date) -> int:
     return (b.year - a.year) * 12 + (b.month - a.month)
 
 
+def read_only_engine(db_url: str):
+    """A SQLAlchemy engine that cannot write, enforced by the database, not only by the role: SQLite opens the file
+    with mode=ro; PostgreSQL sessions start with default_transaction_read_only=on. Every module that opens the
+    source database (the repository, schema profiling) uses this."""
+    if db_url.startswith("sqlite:///") and "mode=ro" not in db_url:
+        path = db_url[len("sqlite:///"):]
+        db_url = f"sqlite:///file:{path}?mode=ro&uri=true"        # read-only at the driver level
+    if db_url.startswith(("postgresql", "postgres")):
+        return create_engine(db_url, connect_args={"options": "-c default_transaction_read_only=on"})
+    return create_engine(db_url)
+
+
 class Repository:
     def __init__(self, db_url: str):
-        if db_url.startswith("sqlite:///") and "mode=ro" not in db_url:
-            path = db_url[len("sqlite:///"):]
-            db_url = f"sqlite:///file:{path}?mode=ro&uri=true"        # read-only at the driver level
-        self.engine = create_engine(db_url)
+        self.engine = read_only_engine(db_url)
 
     def _q(self, sql: str, **params) -> list[dict]:
         with self.engine.connect() as c:

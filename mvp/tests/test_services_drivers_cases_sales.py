@@ -67,6 +67,8 @@ def test_zero_shock_gives_zero(repo, settings):
     {"brent_change_pct": 30, "steel_inputs_change_pct": -90}, {"brent_change_pct": float("nan")},
     {"brent_change_pct": 30, "start_month": "2027-13"}, {"brent_change_pct": 30, "start_month": "2029-01"},
     {"brent_change_pct": 30, "hold_months": -1}, {"brent_change_pct": 30, "fade_months": 2.5},
+    {"brent_change_pct": 30, "hold_months": 0, "fade_months": 0},
+    {"brent_change_pct": 0, "steel_inputs_change_pct": 15, "hold_months": 0, "fade_months": 0},
 ])
 def test_out_of_range_inputs_raise(repo, settings, args):
     with pytest.raises(ValueError):
@@ -213,7 +215,7 @@ def test_slowest_group_is_p15_t3_2bhk_with_planted_gap(diagnosis):
 def test_explicit_group_matches_automatic_choice(repo, settings, diagnosis):
     out = sales_diagnosis(repo, settings, "P15", tower="t3", typology="2bhk")
     assert out["data"]["gap"]["observed_ratio"] == pytest.approx(diagnosis["data"]["gap"]["observed_ratio"])
-    assert out["data"]["group"]["chosen_by"] == "requested"
+    assert out["data"]["group"]["chosen_by"] == "your selection"
 
 
 def test_effects_have_planted_signs(diagnosis):
@@ -267,3 +269,78 @@ def test_sales_model_cached_and_inputs_validated(repo, settings):
 ])
 def test_tools_run_through_the_registry(repo, settings, name, args):
     assert_shape(call_tool(repo, settings, name, args), name)
+
+
+
+# ================================================================== combined figures (no arithmetic left to the LLM)
+def test_loss_after_the_shock_is_combined_draw_by_draw(repo, settings, war):
+    from pi_mvp.services.loss import loss_outlook
+    after, totals = war["data"]["loss_after_shock"], war["data"]["totals"]
+    base = loss_outlook(repo, settings, "P15")
+    assert after["before"]["p50"] == pytest.approx(base["data"]["forecast_loss"], abs=1)       # the same simulation
+    assert after["p10"] < after["p50"] < after["p90"] and after["p50"] > after["before"]["p50"]
+    assert after["p_loss"] >= after["p_loss_before"]
+    assert "Forecast loss after the shock" in war["headline"] and war["summary"][0].startswith("Forecast loss after")
+    assert any("counted twice" in c for c in war["caveats"])
+    # the tool prints the combined figure, so the model can quote it; percentiles do not add (P90 + P90 > P90)
+    from pi_mvp.grounding import check
+    assert check(f"Loss after the shock ₹{after['p50'] / 1e7:.2f} Cr at P50", [war])["grounded"]
+    hand_p90 = after["before"]["p90"] + totals["p90"]
+    assert hand_p90 > after["p90"] * 1.01
+    assert not check(f"₹{hand_p90 / 1e7:.2f} Cr in the worst case", [war])["grounded"]
+
+
+def test_the_scenario_gives_the_past_case_situation_it_implies(repo, oil, war):
+    from pi_mvp.services.scenario import similar_cases_situation
+    assert oil["data"]["implied_3m_change"]["steel"] == pytest.approx(0.040, abs=0.002)        # oil alone moves steel
+    assert war["data"]["implied_3m_change"]["steel"] == pytest.approx(0.140, abs=0.002)        # not the raw 15%
+    assert war["data"]["implied_3m_change"]["brent"] == pytest.approx(0.30)
+    assert war["data"]["similar_cases_situation"] == similar_cases_situation(repo, "P15", 30, 15)
+    assert oil["data"]["similar_cases_situation"]["steel_3m"] == pytest.approx(0.0396, abs=0.001)
+    assert similar_cases_situation(repo, "P15", -20) == {}                                     # falls: today's data
+
+
+def test_war_scenario_matches_the_engine_reference(war):
+    """Parity with 03_engine intelligence_v03.md, scenario B "war" (Brent +30%, steel inputs +15%, from 2027-01).
+    Price recovery deviates on purpose (see SPEC: per-sft flat prices halve the unsold value)."""
+    lakh = 1e5
+    assert war["data"]["totals"]["p50"] == pytest.approx(121.9 * lakh, rel=0.015)
+    assert war["data"]["by_material"]["steel"]["p50"] == pytest.approx(91.0 * lakh, rel=0.015)
+    net = {lv["lever"].split(" ")[0]: lv["net"] for lv in war["data"]["levers"]}
+    assert net["Rate"] == pytest.approx(75.3 * lakh, rel=0.02)
+    assert net["Forward-buy"] == pytest.approx(18.9 * lakh, rel=0.03)
+    assert net["Defer"] == pytest.approx(-2.3 * lakh, abs=0.2 * lakh)
+    price = war["data"]["price_recovery"]
+    assert price["unsold_units"] == 167 and 0.0080 <= price["price_rise"] <= 0.0095    # reference 0.44%: documented
+
+
+def test_case_counts_are_labelled_with_their_scope(repo, settings):
+    out = find_similar_cases(repo, settings, "steel-spike", "P15")
+    d = out["data"]
+    assert d["n_episodes_all_kinds"] == sum(d["case_counts_by_kind"].values()) == 114
+    assert d["n_episodes_of_kind"] == d["case_counts_by_kind"]["steel-spike"] == 33
+    assert out["headline"].startswith("33 steel-spike episodes recorded in")
+    assert "none is close to P15's current situation" in out["headline"]
+    assert out["evidence"][0].startswith("Case base: 114 recorded episodes of all kinds (")
+    assert "33 steel-spike" in out["evidence"][0]
+    from pi_mvp.grounding import check
+    assert check("114 steel-spike episodes", [out])["mislabelled"] == ["114"]
+    assert check("33 steel-spike episodes", [out])["grounded"]
+
+
+def test_typical_onset_is_shown_only_when_nothing_is_close(repo, settings):
+    today = find_similar_cases(repo, settings, "steel-spike", "P15")
+    typical = today["data"]["typical_onset"]
+    assert typical and typical["repeated"]["cases"] > 0 and "steel_3m" in typical["features"]
+    assert any(line.startswith("At a typical steel-spike onset") for line in today["summary"])
+    given = find_similar_cases(repo, settings, "steel-spike", "P15", situation=STEEL_SPIKE)
+    assert given["data"]["typical_onset"] is None and given["headline"].startswith("Yes:")
+
+
+def test_completed_project_sales_get_no_live_price_advice(repo, settings):
+    out = sales_diagnosis(repo, settings, "P01")
+    assert not any("Price alone" in line or "Target stacks" in line for line in out["summary"])
+    assert out["data"]["recommendations"]["target_stacks"] == [] and any("retrospective" in c for c in out["caveats"])
+    live = sales_diagnosis(repo, settings, "P15", tower="T3", typology="3BHK")
+    assert all(st["relative_speed"] < 1.0 for st in live["data"]["recommendations"]["target_stacks"])
+    assert "chosen by your selection" in live["summary"][0] or "chosen by your selection" in " ".join(live["summary"])

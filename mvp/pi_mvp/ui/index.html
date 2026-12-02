@@ -134,6 +134,25 @@
             <label for="cases-kind" class="field-label">Situation</label>
             <select id="cases-kind"></select>
           </div>
+          <fieldset class="seeing">
+            <legend class="field-label">What are you seeing? (optional; blank = today's data)</legend>
+            <div class="field">
+              <label for="cases-steel" class="field-label">Steel rate, 3-month change %</label>
+              <input type="number" id="cases-steel" step="0.1" min="-80" max="300" placeholder="e.g. 15">
+            </div>
+            <div class="field">
+              <label for="cases-brent" class="field-label">Brent, 3-month change %</label>
+              <input type="number" id="cases-brent" step="0.1" min="-80" max="300" placeholder="e.g. 30">
+            </div>
+            <div class="field">
+              <label for="cases-sales" class="field-label">Bookings vs plan %</label>
+              <input type="number" id="cases-sales" step="1" min="0" max="300" placeholder="e.g. 55">
+            </div>
+            <div class="field">
+              <label for="cases-monsoon" class="field-label">Monsoon</label>
+              <select id="cases-monsoon"><option value="">As today</option><option value="1">Yes</option><option value="0">No</option></select>
+            </div>
+          </fieldset>
           <div class="form-actions">
             <button type="submit" class="btn primary">Find similar situations</button>
           </div>

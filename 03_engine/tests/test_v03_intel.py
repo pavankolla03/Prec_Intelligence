@@ -63,6 +63,9 @@ def test_monte_carlo_ordering_and_war_scenario_costs_more(pts, drv):
     assert a["p10"] <= a["p50"] <= a["p90"] and b["p50"] > a["p50"]
     zero = D.simulate(pts, exp, cur, np.zeros(len(months)), n=200)
     assert zero["p90"] == 0
+    draws = a["total_draws"]                    # the draws behind the percentiles, for draw-by-draw combination
+    assert draws.shape == (1000,)
+    assert np.percentile(draws, [10, 50, 90]).tolist() == [a["p10"], a["p50"], a["p90"]]
 
 
 def test_levers():

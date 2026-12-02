@@ -42,7 +42,7 @@ SECOND_SHIFT = 0.85           # duration factor for a second shift on one struct
 ALU_FORMWORK = 0.80           # duration factor for aluminium formwork on slab (S) tasks
 FIN_EARLIER_DAYS = 30.0       # finishes may start this many days earlier when resequenced
 TOP_DRIVERS = 5
-_CACHE: dict[tuple[str, str, int], dict] = {}
+_CACHE: dict[tuple, dict] = {}
 
 
 def clear_cache() -> None:
@@ -304,6 +304,12 @@ def _compute(repo: Repository, project: dict, runs: int) -> dict:
     }
 
 
+def _schedule_fingerprint(repo: Repository, project_id: str) -> tuple:
+    tasks = repo.schedule(project_id)
+    return (len(tasks), round(sum(float(t.get("actual_pct") or 0) * float(t.get("duration") or 0) for t in tasks), 6),
+            round(sum(float(t.get("duration") or 0) for t in tasks), 6))
+
+
 def _repo_key(repo: Repository) -> str:
     engine = getattr(repo, "engine", None)
     return str(engine.url) if engine is not None else f"repo-{id(repo)}"
@@ -314,7 +320,9 @@ def delivery_outlook(repo: Repository, settings: Settings, project_id: str, runs
     if isinstance(runs, bool) or not isinstance(runs, int) or not MIN_RUNS <= runs <= MAX_RUNS:
         raise ValueError(f"runs must be an integer between {MIN_RUNS} and {MAX_RUNS}")
     project = repo.project(project_id)                     # KeyError for an unknown project
-    key = (_repo_key(repo), project_id, runs)
+    # the data date and a fingerprint of the schedule progress are in the key, so a refreshed database is never
+    # answered from a stale cache (loss_outlook recomputes every call; the two must agree in list_projects)
+    key = (_repo_key(repo), project_id, runs, str(project.get("data_date")), _schedule_fingerprint(repo, project_id))
     if key not in _CACHE:
         _CACHE[key] = _compute(repo, project, runs)
     return copy.deepcopy(_CACHE[key])

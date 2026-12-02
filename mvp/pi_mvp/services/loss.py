@@ -318,6 +318,21 @@ def _completed_outlook(repo: Repository, project: dict) -> dict:
             "caveats": ["Recorded outcomes only; no forecast is made for a completed project."]}
 
 
+def forecast_loss_draws(repo: Repository, project_id: str) -> tuple[np.ndarray, float] | None:
+    """The forecast loss draws (EAC − budget; DRAWS draws, seed SEED: the same simulation as loss_outlook) and the
+    budget, for a live project. None for a completed project or one with nothing to forecast from. Used to combine
+    the loss with a scenario's cost impact draw by draw (run_scenario), never by adding percentiles."""
+    project = repo.project(project_id)
+    if project["status"] == "completed":
+        return None
+    lines, _ = positions(repo, project_id)
+    if not lines:
+        return None
+    raw = _heads(lines, _head_physical(repo, project_id), overrun_memory(repo))
+    budget = round(sum(h["budget"] for h in raw))
+    return simulate_eac(raw).sum(axis=1) - budget, float(budget)
+
+
 def loss_outlook(repo: Repository, settings: Settings, project_id: str) -> dict:
     """Tool handler: EAC P10/P50/P90 and forecast loss by head, the heads driving the loss, and early-warning flags."""
     project = repo.project(project_id)                     # KeyError for an unknown project

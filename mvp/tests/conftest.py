@@ -13,6 +13,8 @@ from pi_mvp.data.ccs_demo import build_demo_db  # noqa: E402
 from pi_mvp.data.repository import Repository  # noqa: E402
 
 _ORIG_KEY = os.environ.get("OPENROUTER_API_KEY")         # captured before the offline fixture clears it
+# Importing pi_mvp.config does not read mvp/.env; Settings.from_env does. Tests build Settings with explicit values,
+# and the session fixture below removes any key from the environment, so offline tests never see a real key.
 
 
 @pytest.fixture(scope="session")
@@ -34,9 +36,17 @@ def repo(settings) -> Repository:
 
 
 def live_key() -> str | None:
-    """Real key from the environment or mvp/.env, for tests marked live (skipped otherwise)."""
-    from pi_mvp.config import _load_dotenv
+    """Real key for tests marked live, only when PI_RUN_LIVE=1 is set (skipped otherwise). Read from the environment
+    or parsed from mvp/.env into a local value: it is never put into os.environ, so no other test can pick it up."""
+    if os.environ.get("PI_RUN_LIVE") != "1":
+        return None
     if _ORIG_KEY:
         return _ORIG_KEY
-    _load_dotenv(MVP / ".env")
-    return os.environ.get("OPENROUTER_API_KEY") or None
+    path = MVP / ".env"
+    if not path.exists():
+        return None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep and key.strip() == "OPENROUTER_API_KEY" and value.strip():
+            return value.strip().strip('"').strip("'")
+    return None

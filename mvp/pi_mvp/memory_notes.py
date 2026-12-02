@@ -76,7 +76,6 @@ _STOP = {"a", "an", "the", "of", "for", "to", "in", "on", "at", "is", "are", "wa
 _RELATIVE_TIME = re.compile(r"\b(?:recently|currently|nowadays|last (?:year|month|week|quarter)|this (?:year|month)|"
                             r"next (?:year|month)|today|now)\b", re.I)
 FTS_DDL = "CREATE VIRTUAL TABLE notes_fts USING fts5(question, answer, kind, action, tokenize='porter unicode61')"
-_ID_OR_DATE = re.compile(r"\b(?:CASE|DEC)-\d+\b|\bP\d{2}\b|\bT\d+\b|\b\d{4}-\d{2}(?:-\d{2})?\b")
 
 _SYSTEM = """You write memory notes for a construction company's project-controls team. Each note is a \
 question-answer pair that a reader must understand with no other context. Reply with ONE JSON object:
@@ -272,21 +271,11 @@ def self_contain(notes: list[dict]) -> tuple[list[dict], dict]:
 
 
 # ---------------------------------------------------------------------------------------------- LLM phrasing
-def _numbers(text: str) -> list[str]:
-    return re.findall(r"\d+(?:\.\d+)?", _ID_OR_DATE.sub(" ", text))
-
-
 def _grounded(text: str, facts: dict) -> bool:
-    """Every number in text matches a number in the facts (tolerance: 0.5% or half the last shown digit)."""
-    allowed = [float(x) for x in _numbers(json.dumps(facts, ensure_ascii=False))]
-    for shown in _numbers(text):
-        value = float(shown)
-        if value.is_integer() and 0 <= value <= 12:
-            continue
-        half = 0.5 * 10 ** -(len(shown.split(".")[1]) if "." in shown else 0)
-        if not any(abs(value - a) <= max(0.005 * a, half) for a in allowed):
-            return False
-    return True
+    """Every number in text is supported by the facts, checked by the same unit- and meaning-aware rules as the
+    agent's answers (pi_mvp.grounding): a -0.18% median cannot become a ₹0.18 Cr saving."""
+    from pi_mvp import grounding
+    return grounding.check(text, [facts])["grounded"]
 
 
 def _acceptable(reply: Any, facts: dict) -> bool:

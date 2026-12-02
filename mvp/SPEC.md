@@ -150,7 +150,9 @@ All projects with status, budget (formatted), dates, and for live projects a one
   - defer bitumen by 3 months, at ₹2 L per month delay cost;
   - the price rise on unsold flats needed to recover the P50, using `sales_drivers` fitted on `repo.units()` for the price coefficient. Unsold value = the sum of price over unsold units of the project.
 - **Outputs:** elasticities with s.e. (table), totals P10/P50/P90, by material, by quarter, levers ranked by net effect (negative means "don't"), and the % of remaining material spend.
-- **Validation:** reject unknown projects, and reject changes outside −80% … +300%, with `ValueError`.
+- **Combined figures (so the LLM never adds numbers):** for a live project, `data.loss_after_shock` = loss_outlook's forecast-loss draws (20,000, seed 11) + this scenario's impact draws (`simulate(...)["total_draws"]`), paired draw by draw, with P10/P50/P90 and P(loss), before and after; it is in the headline and the first summary line, with a caveat that past overrun already contains ordinary escalation (the figure leans high). `data.implied_3m_change` gives each material's purchase-rate change and Brent's level change over the shock's first 3 months (point response), and `data.similar_cases_situation` = {steel_3m, brent_3m} (rises only) is the situation to search past steel-spike cases with; `similar_cases_situation(...)` computes the same without the Monte Carlo.
+- **Validation:** reject unknown projects, changes outside −80% … +300%, and a non-zero change with hold_months + fade_months = 0, with `ValueError`.
+- **Known deviation from the engine reference (intelligence_v03.md):** the demo database prices flats at area × ₹6,500/sft × exp(rel_price) (realistic per-sft prices), while `demo_v03` uses ₹1.6 Cr × exp(rel_price). P15's unsold value is therefore about half the reference's (₹140.18 Cr vs ₹279.93 Cr), and the price rise needed to recover the war P50 about double (0.87% vs 0.44%). Deliberate; every other figure (totals, by material, levers) matches the reference within rounding and is pinned by `test_war_scenario_matches_the_engine_reference`.
 
 ### B · `find_similar_cases(repo, settings, kind, project_id=None, situation=None, k=8)`
 
@@ -166,6 +168,7 @@ All projects with status, budget (formatted), dates, and for live projects a one
 
   Overrides come from `situation`.
 - **Search:** use `CaseBase(repo.cases(), CASE_FEATURES)` and `search` with `profile=SITUATION_PROFILES[kind]`.
+- **Counts are always labelled with their scope:** the headline leads with "N <kind> episodes recorded in M past projects" (then the similar ones, or "none is close to P15's current situation"); the evidence line reads "Case base: 114 recorded episodes of all kinds (41 sales-slowdown, 40 slab-cycle-slip, 33 steel-spike) …"; data carries `n_episodes_of_kind`, `n_episodes_all_kinds` and `case_counts_by_kind`. With no situation given and nothing close, `data.typical_onset` repeats the search at the kind's median onset situation, and a summary line says so.
 - **Outputs:**
   - repeated (cases, projects);
   - neighbours (project, month, action, outcome, similarity, matches_on, differs_on);
@@ -186,30 +189,34 @@ All projects with status, budget (formatted), dates, and for live projects a one
 
 ### C · `grounding.py`
 
-- `extract_numbers(text) -> list[Number]` parses ₹ amounts with Cr/L/lakh/crore suffixes, percentages, multipliers (×1.6, 1.6×), plain numbers and ranges. It ignores years (1900–2100 as standalone 4-digit integers), dates (YYYY-MM, YYYY-MM-DD), list markers, and tool, project and tower IDs (P15, T3, §5).
-- `allowed_numbers(tool_outputs: list[dict])` collects every number from the outputs (recursively, from values and from numbers inside strings), in both raw and formatted units. It adds Cr/L conversions, fractions ↔ percentages, and small integers 0–12 (counts and months; configurable).
-- `check(answer, tool_outputs) -> {"grounded": bool, "ungrounded": [str], "checked": n}` uses a tolerance of max(0.5% relative, half of the last displayed digit).
+- `extract_numbers(text) -> list[Number]` parses ₹ amounts with Cr/L/lakh/crore suffixes (also hyphenated: "₹1.2-crore"), percentages, multipliers (×1.6, 1.6×), plain numbers, ranges and number words (double, triple, half, a third, two thirds, a quarter of, thirteen–twenty, "twelve lakh"). It ignores years only in a year context (in/by/from/since/until/of …, a month, quarter, FY, bracket or range: "2050 flats" is checked), dates (YYYY-MM, YYYY-MM-DD), list markers, and tool, project and tower IDs (P15, T3, §5).
+- `allowed_numbers(tool_outputs: list[dict])` collects every number from the outputs (recursively, from values and from numbers inside strings) into pools **by kind** (inr, pct, mult, num). An answer number matches only its own kind's pool: a Cr/L numeral never grounds a %, a × or a plain count ("8.3%" cannot borrow the digits of ₹8.30 Cr). Fractions ↔ percentages, Cr ↔ L, raw `*_pct` values as %, and integer ratios as % under ratio keys; small integers 0–12 for plain counts (configurable).
+- `check(answer, tool_outputs) -> {"grounded", "ungrounded", "wrong_direction", "mislabelled", "checked"}` uses a tolerance of max(0.5% relative, half of the last displayed digit). `wrong_direction`: a rupee amount called a saving/fall where every matching tool figure is a loss/overrun (or the reverse). `mislabelled`: a count above 12 tied to a case kind ("114 steel-spike episodes") that no tool output ties to that kind. grounded only when all three lists are empty. `memory_notes` checks LLM-phrased notes with the same function.
 
-### C · `agent.ask(question, repo, settings, llm=None, history=None) -> dict`
+### C · `agent.ask(question, repo, settings, llm=None, history=None, prior_outputs=None) -> dict`
 
 **LLM mode:**
-- The system prompt states the role, today's data date, that the live project is P15, and the rule "use tools for every number; never invent numbers; if a tool cannot answer, say so".
+- The system prompt states the role, today's data date, that the live project is P15, and the rules "use tools for every number; never invent numbers; if a tool cannot answer, say so", **no arithmetic** (never add or combine figures, even from two tools; quote run_scenario's loss after the shock), **quote counts with their label**, the war default (Brent +30%, steel inputs +15%), and follow-ups quote only this conversation's tool numbers.
+- House rules are applied to the model's calls deterministically (and noted in the trace entry as `applied`): a war/conflict question with no figure for a driver gets the war default on run_scenario when the model leaves it out or at 0; a find_similar_cases(steel-spike) call without a situation after run_scenario gets the scenario's `similar_cases_situation`.
+- The model sees an allow-list of each output (headline, summary, tables, evidence, caveats, and named aggregates of `data`), never row-level records; counterparty names are aliased (Vendor V1 …) and mapped back in the answer.
+- A reply cut off at the token limit (OpenRouter `finish_reason: "length"`, or no content after spending the budget on reasoning) is retried once by the client with a larger budget and `reasoning: {"effort": "low"}`; if still cut off it is never shown: the answer is composed from the tool text, with `mode: "offline-fallback"` and `fallback` = the reason. Default `PI_MAX_OUTPUT_TOKENS` is 8000.
+- Grounding sources: this turn's tool outputs, the earlier turns' outputs passed in `prior_outputs` (the API keeps them per `conversation_id`, server side), and the numeric scenario inputs of successful calls only (never free-text arguments, failed calls or unknown tools).
 - The answer follows the 6-part structure: What will happen / Why / Has it happened before / What worked / What to do now / How sure we are. Parts may be omitted when they do not apply.
 - The tool loop runs up to `settings.max_tool_rounds`. Tool calls go through `call_tool`, and tool outputs go back as JSON strings, truncated to ≤ 12,000 characters per call.
 - **Grounding:** check the final text. If any number is ungrounded, do one repair round: tell the LLM the exact ungrounded numbers, and ask it to rewrite using only tool numbers. If it still fails, return the answer with `grounded=False` and the list.
 
 **Offline mode** (`llm` is None): a keyword router maps the question to tools and arguments:
-- oil, Brent, war, steel price, cement, bitumen, diesel, escalation → `run_scenario`, parsing % values from the text with defaults Brent +30% and steel inputs +15% when "war" is mentioned;
-- happened before, similar, past, lesson → `find_similar_cases` (kind by keywords);
+- oil, Brent, war, conflict, steel price, escalation, or any material (oil, diesel, steel, TMT, rebar, cement, bitumen) with a % or a rise word ("steel goes up 20%") → `run_scenario`, parsing % values from the text with defaults Brent +30% and steel inputs +15% when "war" is mentioned; "Brent hits $120" is a change from today's Brent; a % on cement or bitumen is not sent to Brent (not a driver: the cost outlook is shown with a note);
+- happened before, similar, past, lesson, learn → `find_similar_cases` (kind by keywords); a steel-spike search about a shock uses the situation the shock implies (run_scenario's `similar_cases_situation`);
 - sell, sales, booking, tower, 2BHK/3BHK, facing → `sales_diagnosis` (parse tower T\d and typology);
-- loss, overrun, budget, EAC, cost → `loss_outlook`;
-- delay, handover, on time, schedule → `delivery_outlook`;
-- lesson, memory, remember → `search_memory`;
+- loss, overrun, budget, EAC, cost, billing / over-billing, early warning, flags → `loss_outlook`;
+- delay, handover, on time, schedule, possession, completion, "when will … be ready/done" → `delivery_outlook`;
+- lesson, memory, remember, learn → `search_memory`;
 - otherwise `list_projects` plus help.
 
 The answer is composed from each tool's headline, summary, tables (as Markdown) and evidence, in the same 6-part order, so it is grounded by construction.
 
-**Returns:** `{"answer_md", "mode": "llm"|"offline", "model", "tool_trace": [{"tool", "arguments", "headline", "error"?}], "tool_outputs": [...], "grounded", "ungrounded", "usage"}`
+**Returns:** `{"answer_md", "mode": "llm"|"offline"|"offline-fallback", "model", "tool_trace": [{"tool", "arguments", "headline", "applied"?, "error"?}], "tool_outputs": [...], "grounded", "ungrounded", "wrong_direction", "mislabelled", "fallback", "usage"}`
 
 **Tests** use `FakeLLM` (tool call → tool result → final answer), cover the repair round, and cover the offline router for each intent.
 

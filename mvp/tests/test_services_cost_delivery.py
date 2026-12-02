@@ -258,3 +258,29 @@ def test_tools_through_registry(repo, settings):
         out = call_tool(repo, settings, name, args)
         assert "error" not in out, out
         _assert_shape(out, name)
+
+
+
+def test_delivery_cache_follows_the_data_date(repo, settings, monkeypatch):
+    """A refreshed database (new data date or progress) is recomputed, not served from the cache."""
+    delivery_mod.clear_cache()
+    calls = []
+    real = delivery_mod._compute
+    monkeypatch.setattr(delivery_mod, "_compute", lambda r, p, n: calls.append(p["data_date"]) or real(r, p, n))
+    delivery_outlook(repo, settings, "P15", runs=200)
+    delivery_outlook(repo, settings, "P15", runs=200)
+    assert len(calls) == 1
+
+    class Refreshed:
+        def __init__(self, inner):
+            self._inner, self.engine = inner, inner.engine
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+        def project(self, pid):
+            return {**self._inner.project(pid), "data_date": "2026-12-01"}
+
+    delivery_outlook(Refreshed(repo), settings, "P15", runs=200)
+    assert len(calls) == 2 and calls[-1] == "2026-12-01"
+    delivery_mod.clear_cache()

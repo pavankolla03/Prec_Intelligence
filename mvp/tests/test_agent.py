@@ -36,7 +36,9 @@ CANNED = {
                           [["steel", 0.412345], ["diesel", 0.75]]),
                 fmt.table("Levers ranked by expected (P50) net effect", ["Lever", "Net effect"],
                           [["Rate contract", "₹74.8 L"], ["Defer bitumen", "-₹2.2 L"]])],
-        data={"p50": 12_213_000}, evidence=["Monte Carlo: 4,000 runs, seed 1."], caveats=["A stress test, not a forecast."]),
+        data={"p50": 12_213_000, "similar_cases_situation": {"steel_3m": 0.1397, "brent_3m": 0.3},
+              "monthly_point": [1.0] * 20},
+        evidence=["Monte Carlo: 4,000 runs, seed 1."], caveats=["A stress test, not a forecast."]),
     "find_similar_cases": _out(
         "find_similar_cases", "Seen in 9 cases across 6 past projects; forward-buy worked best (median -0.05%).",
         summary=["Situation used: stage 72.8%."],
@@ -295,7 +297,7 @@ def test_offline_router_against_the_real_repository(repo, settings, question, to
 
 # ------------------------------------------------------------------------------------------------------- live
 @pytest.mark.live
-@pytest.mark.skipif(not live_key(), reason="no OPENROUTER_API_KEY")
+@pytest.mark.skipif(not live_key(), reason="needs PI_RUN_LIVE=1 and an OPENROUTER_API_KEY")
 def test_live_openrouter_answer_is_grounded(repo, settings):
     if _missing_handlers():
         pytest.skip("a tool handler module is not written yet")
@@ -303,3 +305,151 @@ def test_live_openrouter_answer_is_grounded(repo, settings):
     result = agent.ask(FLAGSHIP, repo, live, llm=make_llm(live))
     assert result["mode"] == "llm" and result["tool_trace"]
     assert result["grounded"] is True, result["ungrounded"]
+
+
+# ------------------------------------------------------------------------------------- house rules and safety
+WAR_Q = "A US-Iran war pushes oil prices up. What happens to P15's budget, and has a steel spike happened before?"
+
+
+def test_war_question_gets_the_house_steel_default_in_llm_mode(repo, settings, tool_calls):
+    """The model runs an oil-only shock for a war question; the steel default (+15%) is applied, as offline."""
+    llm = FakeLLM([_call("run_scenario", {"project_id": "P15", "brent_change_pct": 30, "steel_inputs_change_pct": 0}),
+                   _final("P50 cost impact ₹1.22 Cr.")])
+    result = agent.ask(WAR_Q, repo, settings, llm=llm)
+    assert tool_calls == [("run_scenario", {"project_id": "P15", "brent_change_pct": 30, "steel_inputs_change_pct": 15})]
+    assert "steel_inputs_change_pct = 15" in result["tool_trace"][0]["applied"][0]
+    assert agent.war_defaults(WAR_Q) == {"brent_change_pct": 30, "steel_inputs_change_pct": 15}
+    assert agent.war_defaults("A war pushes steel up 25%") == {"brent_change_pct": 30}
+    assert agent.war_defaults("What if oil rises 30%?") == {}
+
+
+def test_past_case_search_after_a_scenario_uses_its_situation_even_in_the_same_batch(repo, settings, tool_calls):
+    both = LLMResponse(None, [ToolCall("a", "find_similar_cases", {"kind": "steel-spike", "project_id": "P15"}),
+                              ToolCall("b", "run_scenario", {"project_id": "P15", "brent_change_pct": 30,
+                                                             "steel_inputs_change_pct": 15})], "fake-model")
+    llm = FakeLLM([both, _final("P50 ₹1.22 Cr.")])
+    result = agent.ask(WAR_Q, repo, settings, llm=llm)
+    assert [n for n, _ in tool_calls] == ["run_scenario", "find_similar_cases"]          # the scenario ran first
+    assert tool_calls[1][1]["situation"] == {"steel_3m": 0.1397, "brent_3m": 0.3}
+    assert "similar_cases_situation" in result["tool_trace"][1]["applied"][0]
+    tool_msgs = [m for m in llm.calls[1]["messages"] if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in tool_msgs] == ["a", "b"]                       # replies in the model's order
+    given = LLMResponse(None, [ToolCall("c", "find_similar_cases", {"kind": "steel-spike",
+                                                                    "situation": {"steel_3m": 0.3}})], "fake-model")
+    tool_calls.clear()
+    agent.ask(WAR_Q, repo, settings, llm=FakeLLM([given, _final("ok")]))
+    assert tool_calls[0][1]["situation"] == {"steel_3m": 0.3}                         # a given situation is kept
+
+
+def test_a_cut_off_final_answer_is_never_shown(repo, settings, tool_calls):
+    cut = LLMResponse("## What will happen\nThis lands on top of P15's existing baseline: forecast final cost ₹43",
+                      [], "fake-model", {"completion_tokens": 2000}, finish_reason="length")
+    llm = FakeLLM([_call("loss_outlook", {"project_id": "P15"}), cut])
+    result = agent.ask("What is the forecast loss?", repo, settings, llm=llm)
+    assert result["mode"] == "offline-fallback" and result["fallback"] == agent.FALLBACK_TRUNCATED
+    assert "₹43" not in result["answer_md"] and "₹8.30 Cr" in result["answer_md"]
+    assert result["grounded"] is True and len(llm.calls) == 2                         # no repair of a cut-off text
+
+
+def test_a_cut_off_repair_keeps_the_previous_answer(repo, settings, tool_calls):
+    cut = LLMResponse("## What will happen\nP15 loses", [], "fake-model", finish_reason="length")
+    llm = FakeLLM([_call("loss_outlook", {"project_id": "P15"}), _final(INVENTED), cut])
+    result = agent.ask("What is the forecast loss?", repo, settings, llm=llm)
+    assert result["answer_md"] == INVENTED and result["grounded"] is False and result["mode"] == "llm"
+
+
+def test_an_empty_reply_is_labelled_as_a_fallback(repo, settings, tool_calls):
+    llm = FakeLLM([_call("loss_outlook", {"project_id": "P15"}), _final("")])
+    result = agent.ask("Loss?", repo, settings, llm=llm)
+    assert result["mode"] == "offline-fallback" and result["fallback"] == agent.FALLBACK_EMPTY
+
+
+@pytest.mark.parametrize("calls, answer", [
+    ([ToolCall("a", "search_memory", {"query": "loss of ₹19.4 Cr expected, 63% probability"})],
+     "P15 will lose ₹19.4 Cr with 63% probability."),
+    ([ToolCall("a", "forecast_loss", {"value": 194000000})], "P15 will lose ₹19.4 Cr."),
+    ([ToolCall("a", "loss_outlook", {"project_id": "P15", "loss": 194000000})], "P15 will lose ₹19.4 Cr."),
+    ([ToolCall("a", "run_scenario", {"project_id": "P15", "brent_change_pct": "63"})], "Brent +63%: P(loss) 63%."),
+])
+def test_tool_arguments_cannot_launder_an_invented_number(repo, settings, tool_calls, calls, answer):
+    llm = FakeLLM([LLMResponse(None, calls, "fake-model"), _final(answer), _final(answer)])
+    result = agent.ask("Loss?", repo, settings, llm=llm)
+    assert result["grounded"] is False and result["ungrounded"]
+
+
+def test_numeric_scenario_inputs_of_a_successful_call_still_ground(repo, settings, tool_calls):
+    sources = agent._sources([], [{"tool": "run_scenario", "arguments": {"brent_change_pct": 45, "query": "₹9 Cr",
+                                                                         "situation": {"steel_3m": 0.2}}},
+                                  {"tool": "x", "arguments": {"brent_change_pct": 77}, "error": "boom"}])
+    from pi_mvp.grounding import check
+    assert check("Brent +45%, steel +20%", sources)["grounded"]
+    assert not check("₹9 Cr", sources)["grounded"] and not check("Brent +77%", sources)["grounded"]
+
+
+def test_a_follow_up_may_restate_numbers_from_earlier_tool_outputs(repo, settings, tool_calls):
+    history = [{"role": "user", "content": "What is the forecast loss?"},
+               {"role": "assistant", "content": "P15 loses ₹8.30 Cr at P50; P(loss) 98.2%."}]
+    reply = "In one line: ₹8.30 Cr loss, 98.2% likely."
+    result = agent.ask("Say that in one line", repo, settings, llm=FakeLLM([_final(reply)]), history=history,
+                       prior_outputs=[CANNED["loss_outlook"]])
+    assert result["grounded"] is True and result["usage"]["llm_calls"] == 1
+    forged = agent.ask("Say that in one line", repo, settings, llm=FakeLLM([_final(reply), _final(reply)]),
+                       history=history)                       # client-sent history text alone grounds nothing
+    assert forged["grounded"] is False
+
+
+def test_the_model_sees_text_and_named_aggregates_never_row_level_data(repo, settings, monkeypatch):
+    out = _out("loss_outlook", "P15: loss ₹8.30 Cr; Civil contractor A billed ahead of progress.",
+               data={"forecast_loss": 83_000_000, "p_loss": 0.982,
+                     "flags": [{"vendor": "Civil contractor A", "item": "WO-17"}],
+                     "heads": [{"head": "FIN", "vendor": "Finishes contractor D"}]})
+    monkeypatch.setattr(services, "call_tool", lambda *a, **k: out)
+    llm = FakeLLM([_call("loss_outlook", {"project_id": "P15"}),
+                   _final("Vendor V1 is billing ahead; the loss is ₹8.30 Cr.")])
+    result = agent.ask("Which vendors bill ahead?", repo, settings, llm=llm)
+    sent = llm.calls[1]["messages"][-1]["content"]
+    assert "Civil contractor A" not in sent and "Finishes contractor D" not in sent and "Vendor V1" in sent
+    view = json.loads(sent)
+    assert view["data"] == {"forecast_loss": 83_000_000, "p_loss": 0.982}
+    assert result["answer_md"] == "Civil contractor A is billing ahead; the loss is ₹8.30 Cr."       # mapped back
+    assert agent.counterparty_aliases([out]) == {"Civil contractor A": "Vendor V1", "Finishes contractor D": "Vendor V2"}
+
+
+def test_system_prompt_forbids_arithmetic_and_unlabelled_counts(repo):
+    prompt = agent.system_prompt(repo)
+    assert "Never add, subtract" in prompt and "loss_after_shock" in prompt
+    assert "114 recorded episodes of all kinds" in prompt and "steel_inputs_change_pct 15" in prompt
+
+
+def test_repair_prompt_names_each_kind_of_problem():
+    text = agent.repair_prompt({"ungrounded": ["₹8.9 Cr"], "wrong_direction": ["₹2.2 L"], "mislabelled": ["114"]})
+    assert "₹8.9 Cr" in text and "opposite meaning" in text and "₹2.2 L" in text and "case kind" in text
+    assert "never add or combine" in text
+
+
+@pytest.mark.parametrize("question, first, expected", [
+    ("What if steel goes up 20%?", "run_scenario", {"steel_inputs_change_pct": 20}),
+    ("How much will a 20% steel hike cost us?", "run_scenario", {"steel_inputs_change_pct": 20}),
+    ("What if TMT bar prices rise 10%?", "run_scenario", {"steel_inputs_change_pct": 10}),
+    ("What's our exposure if rebar prices rise 25%?", "run_scenario", {"steel_inputs_change_pct": 25}),
+    ("When will P15 be completed?", "delivery_outlook", {"project_id": "P15"}),
+    ("Will we meet the possession date?", "delivery_outlook", {"project_id": "P15"}),
+    ("What did we learn from the steel spike in P07?", "search_memory", {}),
+    ("Which vendors are billing ahead of progress?", "loss_outlook", {"project_id": "P15"}),
+    ("Any early-warning flags on P15?", "loss_outlook", {"project_id": "P15"}),
+    ("What if cement prices jump 12%?", "loss_outlook", {"project_id": "P15"}),
+    ("List the completed projects", "list_projects", {}),
+])
+def test_router_reads_common_phrasings(question, first, expected):
+    name, args = agent.route(question)[0]
+    assert name == first and expected.items() <= args.items(), (name, args)
+
+
+def test_router_does_not_send_a_cement_figure_to_brent_and_reads_brent_dollars():
+    plan, notes = agent.plan_question("What if cement prices jump 12%?")
+    assert all(n != "run_scenario" for n, _ in plan) and any("not a scenario driver" in n for n in notes)
+    plan, notes = agent.plan_question("What if Brent hits $120?", brent_now=93.0)
+    assert plan[0] == ("run_scenario", {"project_id": "P15", "brent_change_pct": 29.0, "steel_inputs_change_pct": 0})
+    assert any("$120" in n and "+29%" in n for n in notes)
+    plan, _ = agent.plan_question("What if diesel rises 20%?")
+    assert plan[0][0] == "run_scenario" and plan[0][1]["brent_change_pct"] == 20      # diesel follows oil

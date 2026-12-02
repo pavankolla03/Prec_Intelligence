@@ -126,16 +126,22 @@ def test_reference_questions_route_and_ground(repo, settings, question, tools):
 def test_a_hypothetical_spike_finds_past_spikes(repo, settings):
     result = agent.ask("Has a steel price spike like this happened before? What worked?", repo, settings)
     args = result["tool_trace"][0]["arguments"]
-    assert args["situation"] == {"steel_3m": 0.15, "brent_3m": 0.3}
+    # the situation the default war shock IMPLIES for the steel purchase rate (pass-through), not the raw-material %
+    from pi_mvp.services.scenario import similar_cases_situation
+    assert args["situation"] == similar_cases_situation(repo, "P15", 30, 15)
+    assert args["situation"]["steel_3m"] == pytest.approx(0.14, abs=0.005) and args["situation"]["brent_3m"] == 0.3
     assert result["tool_outputs"][0]["headline"].startswith("Yes")
-    assert "default war shock" in result["answer_md"]
+    assert "default war shock" in result["answer_md"] and "steel purchase rate +14.0%" in result["answer_md"]
+    assert result["grounded"] is True, result["ungrounded"]
 
 
 def test_like_this_refers_to_the_earlier_scenario_question(repo, settings):
     history = [{"role": "user", "content": "What if oil goes up 50% and steel 20%?"},
                {"role": "assistant", "content": "..."}]
     result = agent.ask("Has a spike like this happened before?", repo, settings, history=history)
-    assert result["tool_trace"][0]["arguments"]["situation"] == {"steel_3m": 0.2, "brent_3m": 0.5}
+    from pi_mvp.services.scenario import similar_cases_situation
+    assert result["tool_trace"][0]["arguments"]["situation"] == similar_cases_situation(repo, "P15", 50, 20)
+    assert result["tool_trace"][0]["arguments"]["situation"]["brent_3m"] == 0.5
     assert result["grounded"] is True, result["ungrounded"]
 
 
@@ -197,3 +203,62 @@ def test_router_keeps_its_fallback_when_the_parser_finds_no_driver():
     assert agent.scenario_args("What happens if diesel goes up 20%?")["brent_change_pct"] == 20
     assert agent.scenario_args("What if material prices escalate?") == {
         "project_id": "P15", "brent_change_pct": 30, "steel_inputs_change_pct": 15}
+
+
+
+# ------------------------------------------------------------------------------------ review fixes, real data
+WAR = "A US-Iran war pushes oil prices up. What happens to P15's budget, and has a steel spike happened before?"
+
+
+def test_offline_war_answer_quotes_the_loss_after_the_shock(repo, settings):
+    result = agent.ask(WAR, repo, settings)
+    assert [t["tool"] for t in result["tool_trace"]] == ["run_scenario", "find_similar_cases", "loss_outlook"]
+    assert result["grounded"] is True, result
+    assert "Forecast loss after the shock" in result["answer_md"]
+    situation = result["tool_trace"][1]["arguments"]["situation"]
+    assert situation == result["tool_outputs"][0]["data"]["similar_cases_situation"]
+
+
+def test_llm_mode_war_question_matches_offline_on_real_data(repo, settings):
+    """The model's oil-only call gets the steel default, its past-case search gets the scenario's situation, and the
+    answer can quote the loss after the shock; a hand-made sum of two tools' figures is flagged."""
+    from pi_mvp.llm import FakeLLM, LLMResponse, ToolCall
+    from pi_mvp.services.scenario import similar_cases_situation
+    seen: dict = {}
+
+    def responder(messages, tools):
+        tool_msgs = [m for m in messages if m["role"] == "tool"]
+        if not tool_msgs:
+            return LLMResponse(None, [ToolCall("a", "run_scenario", {"project_id": "P15", "brent_change_pct": 30}),
+                                      ToolCall("b", "loss_outlook", {"project_id": "P15"})], "fake")
+        if len(tool_msgs) == 2:
+            return LLMResponse(None, [ToolCall("c", "find_similar_cases", {"kind": "steel-spike", "k": 8})], "fake")
+        scenario = json.loads(tool_msgs[0]["content"])
+        seen["after"] = scenario["data"]["loss_after_shock"]["p50"]
+        return LLMResponse(seen.get("answer", "ok"), [], "fake")
+
+    seen["answer"] = "placeholder"
+    result = agent.ask(WAR, repo, settings, llm=FakeLLM(responder=responder))
+    args = [t["arguments"] for t in result["tool_trace"]]
+    assert args[0]["steel_inputs_change_pct"] == 15 and result["tool_trace"][0]["applied"]
+    assert args[2]["situation"] == similar_cases_situation(repo, "P15", 30, 15)
+    outputs = result["tool_outputs"]
+    from pi_mvp.grounding import check
+    after = outputs[0]["data"]["loss_after_shock"]
+    assert check(f"Forecast loss after the shock ₹{after['p50'] / 1e7:.2f} Cr at P50.", outputs)["grounded"]
+    assert not check("P(loss) 1.22%; 8.3% of budget", outputs)["grounded"]
+    assert check("114 steel-spike episodes", outputs)["mislabelled"] == ["114"]
+    assert check("33 steel-spike episodes are recorded", outputs)["grounded"]
+
+
+def test_server_databases_open_read_only_sessions(monkeypatch):
+    """Read-only is enforced by the database session, not only by the role (repository and schema profiling)."""
+    from pi_mvp import ontology
+    from pi_mvp.data import repository
+    seen = []
+    monkeypatch.setattr(repository, "create_engine", lambda url, **kw: seen.append((url, kw)) or object())
+    repository.read_only_engine("postgresql+psycopg://ro@db.example/erp")
+    ontology._engine("postgresql+psycopg://ro@db.example/erp")
+    repository.read_only_engine("sqlite:////tmp/x.db")
+    assert seen[0][1] == seen[1][1] == {"connect_args": {"options": "-c default_transaction_read_only=on"}}
+    assert seen[2] == ("sqlite:///file:/tmp/x.db?mode=ro&uri=true", {})

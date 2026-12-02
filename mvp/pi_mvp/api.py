@@ -28,12 +28,14 @@ import logging
 import math
 import os
 import re
-from collections import defaultdict
+import threading
+import uuid
+from collections import OrderedDict, defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from types import ModuleType
 from typing import Annotated, Any, Literal
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -66,6 +68,8 @@ SECURITY_HEADERS = {
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,32}$"
 TOWER_PATTERN = r"^[A-Za-z0-9 _-]{1,16}$"
 MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
+MAX_KEPT_OUTPUTS = 12          # tool outputs kept per conversation (earlier turns ground a follow-up's numbers)
+MAX_CONVERSATIONS = 200        # conversations kept in memory, least recently used dropped first
 MAX_BODY_BYTES = 64_000
 
 _PARAMS = {t["name"]: t["parameters"] for t in TOOL_SPECS}
@@ -94,6 +98,8 @@ class Turn(_Strict):
 class AskRequest(_Strict):
     question: str = Field(min_length=1, max_length=2000)
     history: list[Turn] = Field(default_factory=list, max_length=12)
+    # the server keeps each conversation's tool outputs under this id, so a follow-up may restate their numbers
+    conversation_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{8,64}$")
 
 
 class ScenarioRequest(_Strict):
@@ -145,11 +151,16 @@ def _secrets(settings: Settings) -> tuple[str, ...]:
     """Strings that must never appear in a response: the API key and the database password."""
     found = [settings.openrouter_api_key or ""]
     try:
-        password = urlsplit(settings.db_url).password
+        parts = urlsplit(settings.db_url)
+        passwords = [parts.password or ""]
+        query = parse_qs(parts.query)
     except ValueError:
-        password = None
-    if password:
-        found += [password, unquote(password)]
+        passwords, query = [], {}
+    for key in ("password", "sslpassword", "sslkey", "passfile"):      # libpq also takes these as query parameters
+        passwords += query.get(key, [])
+    for password in passwords:
+        if password:
+            found += [password, unquote(password)]
     return tuple(sorted({s for s in found if len(s) >= 6}, key=len, reverse=True))
 
 
@@ -239,6 +250,8 @@ class Backend:
         self.repo = Repository(settings.db_url)
         self.llm, self.llm_fast, self.llm_warning = make_llms(settings, llm, llm_fast)
         self.response_class = _response_class(_secrets(settings))
+        self._conversations: OrderedDict[str, list[dict]] = OrderedDict()     # id -> recent tool outputs
+        self._conversations_lock = threading.Lock()
 
     # ---- plumbing
     @property
@@ -315,7 +328,23 @@ class Backend:
             raise ApiError(400, "question is empty")
         agent = _module("pi_mvp.agent")
         history = [t.model_dump() for t in req.history] or None
-        return self.call(agent.ask, question, self.repo, self.settings, llm=self.llm, history=history)
+        cid = req.conversation_id or uuid.uuid4().hex
+        with self._conversations_lock:
+            prior = list(self._conversations.get(cid, [])) if history else []
+        kwargs: dict[str, Any] = {"llm": self.llm, "history": history}
+        if prior:
+            kwargs["prior_outputs"] = prior
+        result = self.call(agent.ask, question, self.repo, self.settings, **kwargs)
+        self._remember(cid, result.get("tool_outputs") or [] if isinstance(result, dict) else [])
+        return {**result, "conversation_id": cid} if isinstance(result, dict) else result
+
+    def _remember(self, cid: str, outputs: list[dict]) -> None:
+        """Keep a conversation's recent tool outputs on the server (bounded), never trusting client-sent text."""
+        with self._conversations_lock:
+            kept = (self._conversations.pop(cid, []) + [o for o in outputs if isinstance(o, dict)])[-MAX_KEPT_OUTPUTS:]
+            self._conversations[cid] = kept
+            while len(self._conversations) > MAX_CONVERSATIONS:
+                self._conversations.popitem(last=False)
 
     def scenario(self, req: ScenarioRequest) -> dict:
         spec: dict[str, Any] = {}
@@ -329,14 +358,18 @@ class Backend:
         spec.update(req.model_dump(exclude_none=True, exclude={"text"}))
         if "brent_change_pct" not in spec:
             raise ApiError(400, "give a scenario text or brent_change_pct")
+        unsupported = [a for a in provenance["assumptions"] if "not a scenario driver" in str(a)]
+        if unsupported and not spec.get("brent_change_pct") and not spec.get("steel_inputs_change_pct"):
+            raise ApiError(400, "Only Brent (oil) and steel raw-material shocks are modelled; cement, bitumen, diesel "
+                                "and other material shocks are not modelled yet. " + " ".join(unsupported))
         spec["project_id"] = self.check_project(spec.get("project_id") or self.default_project())
         out = self.tool("run_scenario", **spec)
         return {**out, "request": {"spec": spec, **provenance}}
 
-    def cases(self, kind: str, project_id: str | None, k: int | None) -> dict:
+    def cases(self, kind: str, project_id: str | None, k: int | None, situation: dict | None = None) -> dict:
         kind = _check_enum(kind, "find_similar_cases", "kind")
         pid = self.check_project(project_id) if project_id else None
-        return self.tool("find_similar_cases", kind=kind, project_id=pid, k=k)
+        return self.tool("find_similar_cases", kind=kind, project_id=pid, k=k, situation=situation or None)
 
     def sales(self, pid: str, tower: str | None, typology: str | None) -> dict:
         typology = _check_enum(typology, "sales_diagnosis", "typology")
@@ -425,8 +458,19 @@ def sales(pid: str, b: Api, tower: Annotated[str | None, Query(max_length=16)] =
 @router.get("/cases", response_model=None)
 def cases(b: Api, kind: Annotated[str, Query(max_length=40)],
           project_id: Annotated[str | None, Query(max_length=32)] = None,
-          k: Annotated[int | None, Query(ge=1, le=30)] = None) -> dict:
-    return b.cases(kind, project_id or None, k)
+          k: Annotated[int | None, Query(ge=1, le=30)] = None,
+          stage: Annotated[float | None, Query(ge=0, le=1)] = None,
+          steel_3m: Annotated[float | None, Query(ge=-0.8, le=3)] = None,
+          brent_3m: Annotated[float | None, Query(ge=-0.8, le=3)] = None,
+          sales_vs_plan: Annotated[float | None, Query(ge=0, le=5)] = None,
+          spi: Annotated[float | None, Query(ge=0, le=3)] = None,
+          labour_gap: Annotated[float | None, Query(ge=0, le=1)] = None,
+          monsoon: Annotated[int | None, Query(ge=0, le=1)] = None) -> dict:
+    """Past cases like a situation: today's data for the project, with any feature the user is seeing overridden
+    ("we are seeing a 15% steel rise": steel_3m=0.15). Changes are fractions."""
+    given = {"stage": stage, "steel_3m": steel_3m, "brent_3m": brent_3m, "sales_vs_plan": sales_vs_plan, "spi": spi,
+             "labour_gap": labour_gap, "monsoon": monsoon}
+    return b.cases(kind, project_id or None, k, {f: v for f, v in given.items() if v is not None})
 
 
 @router.get("/memory/search", response_model=None)

@@ -75,8 +75,9 @@ def fake_module(monkeypatch, name: str, **attrs) -> types.ModuleType:
 
 
 def fake_agent(monkeypatch, calls: list, error: Exception | None = None) -> None:
-    def ask(question, repo, settings, llm=None, history=None):
-        calls.append({"question": question, "llm": llm, "history": history})
+    def ask(question, repo, settings, llm=None, history=None, prior_outputs=None):
+        calls.append({"question": question, "llm": llm, "history": history,
+                      **({"prior_outputs": prior_outputs} if prior_outputs else {})})
         if error is not None:
             raise error
         return {"answer_md": "## What will happen\nOn time.", "mode": "offline", "model": None,
@@ -480,3 +481,53 @@ def test_real_ask_offline_is_grounded(client, question, tool):
     j = r.json()
     assert j["mode"] == "offline" and j["grounded"] is True and j["answer_md"]
     assert tool in [step["tool"] for step in j["tool_trace"]]
+
+
+
+# ------------------------------------------------------------------------------------------- review fixes
+def test_cases_accept_what_the_user_is_seeing(client):
+    r = client.get("/api/cases", params={"kind": "steel-spike", "steel_3m": 0.15, "brent_3m": 0.3})
+    assert r.status_code == 200
+    d = r.json()["data"]
+    assert d["situation"]["steel_3m"] == 0.15 and d["situation_sources"]["steel_3m"] == "given"
+    assert d["situation_sources"]["stage"] != "given" and d["typical_onset"] is None
+    plain = client.get("/api/cases", params={"kind": "steel-spike"}).json()
+    assert plain["headline"].startswith("33 steel-spike episodes recorded")
+    assert client.get("/api/cases", params={"kind": "steel-spike", "steel_3m": 9}).status_code == 400
+
+
+def test_scenario_text_with_only_an_unmodelled_material_is_a_400(client):
+    r = client.post("/api/scenario", json={"text": "cement shortage pushes cement up 20%"})
+    assert r.status_code == 400 and "not modelled" in r.json()["error"]
+    ok = client.post("/api/scenario", json={"text": "war pushes oil up 30% and cement up 20%"})
+    assert ok.status_code == 200 and ok.json()["data"]["inputs"]["brent_change_pct"] == 30
+
+
+def test_database_passwords_in_the_query_string_never_leave(settings):
+    from pi_mvp.api import _secrets
+    from pi_mvp.config import db_label
+    url = "postgresql+psycopg://ro@db.client.example:5432/erp?password=Sup3rSecret&sslmode=require"
+    s = dataclasses.replace(settings, db_url=url)
+    assert "Sup3rSecret" in _secrets(s)
+    assert s.public()["db"] == "postgresql://db.client.example:5432/erp" and "Sup3rSecret" not in str(s.public())
+    assert db_label("sqlite:////Users/someone/Desktop/mvp/var/ccs_demo.db") == "sqlite:ccs_demo.db"
+
+
+def test_follow_ups_are_grounded_by_the_conversation_kept_on_the_server(client, monkeypatch):
+    calls: list = []
+
+    def ask(question, repo, settings, llm=None, history=None, prior_outputs=None):
+        calls.append(prior_outputs)
+        return {"answer_md": "ok", "mode": "offline", "model": None, "tool_trace": [],
+                "tool_outputs": [{"tool": "loss_outlook", "headline": f"turn {len(calls)}"}],
+                "grounded": True, "ungrounded": [], "usage": {}}
+
+    fake_module(monkeypatch, "pi_mvp.agent", ask=ask)
+    first = client.post("/api/ask", json={"question": "Loss?"}).json()
+    cid = first["conversation_id"]
+    history = [{"role": "user", "content": "Loss?"}, {"role": "assistant", "content": "ok"}]
+    client.post("/api/ask", json={"question": "In one line", "history": history, "conversation_id": cid})
+    client.post("/api/ask", json={"question": "Again", "history": history, "conversation_id": "someone-elses-id"})
+    assert calls[0] is None and calls[1] == [{"tool": "loss_outlook", "headline": "turn 1"}]
+    assert calls[2] is None                                       # an unknown id brings nothing
+    assert client.post("/api/ask", json={"question": "x", "conversation_id": "bad id!"}).status_code == 400

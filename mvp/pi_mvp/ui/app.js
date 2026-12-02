@@ -75,7 +75,7 @@
   const HISTORY_TURNS = 4;
   const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
-  const state = { meta: null, project: null, tab: "ask", loaded: {}, history: [], portfolioLoaded: false };
+  const state = { meta: null, project: null, tab: "ask", loaded: {}, history: [], conversationId: null, portfolioLoaded: false };
   let requestCounter = 0;
 
   // ------------------------------------------------------------------------------------------------ DOM helpers
@@ -655,7 +655,7 @@
       return el("span", { class: "badge ok", title: "Every number in the answer was found in a tool output.", text: "Grounded ✓" });
     }
     if (res.grounded === false) {
-      const n = (res.ungrounded || []).length;
+      const n = (res.ungrounded || []).length + (res.wrong_direction || []).length + (res.mislabelled || []).length;
       return el("span", { class: "badge warn", title: "Some numbers were not found in any tool output.", text: `Ungrounded ⚠${n ? ` (${n})` : ""}` });
     }
     return null;
@@ -681,14 +681,26 @@
 
   function renderAnswer(res) {
     const ai = res.mode === "llm" || res.mode === "ai";
+    const fallback = res.mode === "offline-fallback";
     const ungrounded = res.ungrounded || [];
+    const wrongDirection = res.wrong_direction || [];
+    const mislabelled = res.mislabelled || [];
+    const chip = ai
+      ? el("span", { class: "chip ai", text: `AI · ${res.model || "model"}` })
+      : fallback
+        ? el("span", { class: "chip offline", title: res.fallback || "", text: "Composed from tool outputs (AI reply incomplete)" })
+        : el("span", { class: "chip offline", text: "Offline" });
     return [
-      el("div", { class: "badge-row" },
-        el("span", { class: ai ? "chip ai" : "chip offline", text: ai ? `AI · ${res.model || "model"}` : "Offline" }),
-        groundedBadge(res)),
+      el("div", { class: "badge-row" }, chip, groundedBadge(res)),
       renderMarkdown(res.answer_md || "_No answer._"),
       ungrounded.length
         ? el("details", { class: "sub" }, el("summary", { text: `Numbers not found in tool outputs (${ungrounded.length})` }), listOf(ungrounded))
+        : null,
+      wrongDirection.length
+        ? el("details", { class: "sub" }, el("summary", { text: `Numbers with the opposite meaning to the tools (${wrongDirection.length})` }), listOf(wrongDirection))
+        : null,
+      mislabelled.length
+        ? el("details", { class: "sub" }, el("summary", { text: `Counts tied to the wrong case kind (${mislabelled.length})` }), listOf(mislabelled))
         : null,
       traceSection(res),
     ].filter(Boolean);
@@ -707,8 +719,11 @@
     $("ask-thread").append(exchange);
     exchange.scrollIntoView({ block: "nearest", behavior: "smooth" });
     const history = state.history.slice(-HISTORY_TURNS);
-    const res = await load(answer, "Working on it…", () => api("/api/ask", { body: { question, history } }), renderAnswer, $("ask-submit"));
+    const body = { question, history };
+    if (state.conversationId) body.conversation_id = state.conversationId;
+    const res = await load(answer, "Working on it…", () => api("/api/ask", { body }), renderAnswer, $("ask-submit"));
     if (res) {
+      if (res.conversation_id) state.conversationId = res.conversation_id;
       state.history.push({ role: "user", content: question }, { role: "assistant", content: String(res.answer_md || "").slice(0, 4000) });
       input.value = "";
     }
@@ -773,6 +788,12 @@
     event.preventDefault();
     const params = new URLSearchParams({ kind: $("cases-kind").value });
     if (state.project) params.set("project_id", state.project);
+    // "what are you seeing": percentages typed by the user, sent as the fractions the case base uses
+    for (const [id, feature] of [["cases-steel", "steel_3m"], ["cases-brent", "brent_3m"], ["cases-sales", "sales_vs_plan"]]) {
+      const raw = $(id).value.trim();
+      if (raw !== "" && Number.isFinite(Number(raw))) params.set(feature, String(Number(raw) / 100));
+    }
+    if ($("cases-monsoon").value !== "") params.set("monsoon", $("cases-monsoon").value);
     load($("cases-result"), "Searching past situations…", () => api(`/api/cases?${params}`), renderResult, event.submitter);
   }
 
@@ -897,6 +918,7 @@
     });
     $("ask-clear").addEventListener("click", () => {
       state.history = [];
+      state.conversationId = null;
       $("ask-thread").replaceChildren();
       $("ask-input").focus();
     });

@@ -12,4 +12,7 @@ pg = ["psycopg[binary]>=3.1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "integrations"]
-markers = ["live: calls a real LLM API (needs OPENROUTER_API_KEY); skipped otherwise"]
+# live tests call a real LLM API: never part of a plain run. Run them on purpose with
+#   PI_RUN_LIVE=1 pytest -m live
+addopts = "-m 'not live'"
+markers = ["live: calls a real LLM API (needs OPENROUTER_API_KEY and PI_RUN_LIVE=1); deselected by default"]

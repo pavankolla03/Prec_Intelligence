@@ -33,7 +33,7 @@ from math import prod
 from pathlib import Path
 from typing import Any, Callable
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 
 from pi_mvp.scenario_parser import llm_json
@@ -188,9 +188,8 @@ _METRIC_TEMPLATES: list[tuple[str, str, str, list[str]]] = [
 
 # ================================================================================================ profiling
 def _engine(db_url: str) -> Engine:
-    if db_url.startswith("sqlite:///") and "mode=ro" not in db_url:
-        db_url = f"sqlite:///file:{db_url[len('sqlite:///'):]}?mode=ro&uri=true"    # read-only at the driver level
-    return create_engine(db_url)
+    from pi_mvp.data.repository import read_only_engine
+    return read_only_engine(db_url)                    # read-only at the driver / session level
 
 
 def _type_name(sa_type: Any) -> str:

@@ -14,6 +14,9 @@ Method in plain words:
      takeaway) are compared on standardised features, weighted by the consultant's situation profile for the kind of
      pattern. The result: how often the pattern recurred (similarity ≥ 0.55), the nearest cases with what matched and
      what differed, and outcomes grouped by action, best first.
+     Every count is labelled with its scope: episodes of the requested kind vs the whole case base (all kinds).
+     When no situation is given and nothing is close to the current one, the search is repeated for the kind's
+     typical onset (the median situation of its recorded episodes), and the answer says so.
   3. Validation. Leave-one-project-out: each case's outcome is predicted from its most similar same-action cases in
      other projects and compared with the plain same-action average, with profile weights and with equal weights.
      Computed once per process. Where the gain is small, the cases are evidence, not a sharper prediction.
@@ -21,6 +24,8 @@ Method in plain words:
 from __future__ import annotations
 
 import math
+from collections import Counter
+from statistics import median
 
 from pi_engine import cases as C
 from pi_engine.intel_synth import CASE_FEATURES, SITUATION_PROFILES
@@ -170,11 +175,16 @@ def _tables(neighbours: list[dict], actions: list[dict], sit: dict, src: dict, v
     return tables
 
 
-def _headline(kind: str, rep: dict, actions: list[dict]) -> str:
+def _headline(kind: str, rep: dict, actions: list[dict], scope: dict, pid: str, given: bool) -> str:
+    recorded = (f"{scope['n_kind']} {kind} episodes recorded in {_plural(scope['projects_kind'], 'past project')}"
+                if scope["n_kind"] else f"no {kind} episodes recorded in past projects")
     if rep["cases"]:
-        found = f"Yes: {rep['cases']} similar {kind} episodes in {len(rep['projects'])} past projects"
+        found = (f"Yes: {rep['cases']} similar {kind} episodes in {len(rep['projects'])} past projects (of "
+                 f"{recorded})")
     else:
-        found = f"No close {kind} match (similarity ≥ {REPEAT_THRESHOLD}); the nearest cases are shown"
+        which = "the given" if given else "the current"
+        found = (f"{recorded[0].upper()}{recorded[1:]}, but none is close to {pid}'s {which.split()[1]} situation "
+                 f"(similarity ≥ {REPEAT_THRESHOLD}); the nearest cases are shown")
     if not actions:
         return found + "."
     best, worst = actions[0], actions[-1]
@@ -196,6 +206,61 @@ def _validation_line(val: dict) -> str:
     if val["improvement_profile"] < LITTLE_GAIN:
         line += " The gain is small: read the cases as evidence, not as a sharper prediction."
     return line
+
+
+def _scope(cb: C.CaseBase, kind: str) -> dict:
+    """How many episodes the search ran over: of the requested kind, and of all kinds (labelled, never bare)."""
+    counts = Counter(c["kind"] for c in cb.cases)
+    return {"n_kind": counts.get(kind, 0), "n_all_kinds": len(cb.cases),
+            "projects_kind": len({c["project"] for c in cb.cases if c["kind"] == kind}),
+            "by_kind": dict(sorted(counts.items()))}
+
+
+def _scope_line(scope: dict, kind: str, pid: str) -> str:
+    parts = ", ".join(f"{n} {k}" for k, n in scope["by_kind"].items())
+    return (f"Case base: {scope['n_all_kinds']} recorded episodes of all kinds ({parts}) from past projects other "
+            f"than {pid}; this search used the {scope['n_kind']} {kind} episodes.")
+
+
+def _median_onset(cases: list[dict], kind: str) -> dict[str, float]:
+    """The median onset value of each key feature (profile weight ≥ 1) over the recorded episodes of a kind."""
+    own = [c for c in cases if c["kind"] == kind]
+    return {f: float(median(c["features"][f] for c in own)) for f, w in SITUATION_PROFILES[kind].items()
+            if w >= 1.0} if own else {}
+
+
+def typical_situation(repo: Repository, kind: str, project_id: str | None = None) -> dict[str, float]:
+    """The typical onset of a kind (median of its recorded episodes in projects other than project_id), as
+    situation overrides for find_similar_cases: "has a steel spike happened before?" with no size given."""
+    if kind not in SITUATION_PROFILES:
+        raise ValueError(f"kind must be one of {sorted(SITUATION_PROFILES)}, got {kind!r}")
+    return {f: round(v, 4) for f, v in _median_onset([c for c in repo.cases() if c["project"] != project_id],
+                                                     kind).items()}
+
+
+def _typical_onset(cb: C.CaseBase, kind: str, sit: dict, profile: dict, k: int) -> dict | None:
+    """The kind's median onset situation (its key features; the rest as given) and what matches it."""
+    own = [c for c in cb.cases if c["kind"] == kind]
+    if not own:
+        return None
+    typical = {**sit, **_median_onset(cb.cases, kind)}
+    neighbours = [_neighbour_row(n) for n in cb.search(typical, k=k, kind=kind, profile=profile)]
+    rep = cb.repeated(typical, threshold=REPEAT_THRESHOLD, kind=kind, profile=profile)
+    actions = sorted(C.CaseBase.by_action(neighbours), key=lambda a: a["median"], reverse=not LOWER_IS_BETTER[kind])
+    return {"situation": typical, "features": [f for f, w in profile.items() if w >= 1.0], "repeated": rep,
+            "by_action": actions, "n_kind": len(own)}
+
+
+def _typical_line(kind: str, t: dict) -> str:
+    shown = ", ".join(f"{f} {t['situation'][f]:+.1%}" if f.endswith("_3m") else f"{f} {t['situation'][f]:.2f}"
+                      for f in t["features"])
+    line = (f"At a typical {kind} onset (median of the {t['n_kind']} recorded {kind} episodes: {shown}), "
+            f"{t['repeated']['cases']} {kind} episodes in {len(t['repeated']['projects'])} past projects are similar")
+    if t["by_action"]:
+        best = t["by_action"][0]
+        line += (f"; best outcome there: {best['action']} (median {best['median']:+.2f} {best['unit']}, "
+                 f"{_plural(best['n'], 'case')})")
+    return line + ". Shown because nothing is close to the current situation; give a situation to search for it."
 
 
 # ------------------------------------------------------------------ tool handler
@@ -222,21 +287,28 @@ def find_similar_cases(repo: Repository, settings: Settings, kind: str, project_
     rep = cb.repeated(sit, threshold=REPEAT_THRESHOLD, kind=kind, profile=profile)
     actions = sorted(C.CaseBase.by_action(neighbours), key=lambda a: a["median"], reverse=not LOWER_IS_BETTER[kind])
     val = _validation_for(repo, kind)
+    scope = _scope(cb, kind)
+    typical = _typical_onset(cb, kind, sit, profile, k) if situation is None and not rep["cases"] else None
 
     summary = [_situation_line(pid, sit)]
+    if typical:
+        summary.append(_typical_line(kind, typical))
     summary += [f"{a['action']}: median {a['median']:+.2f} {a['unit']} over {_plural(a['n'], 'case')} (range "
                 f"{a['min']:+.2f} to {a['max']:+.2f}). Takeaway: {a['takeaway']}" for a in actions]
     if val:
         summary.append(_validation_line(val))
     return {
-        "tool": "find_similar_cases", "project_id": pid, "headline": _headline(kind, rep, actions), "summary": summary,
+        "tool": "find_similar_cases", "project_id": pid,
+        "headline": _headline(kind, rep, actions, scope, pid, situation is not None), "summary": summary,
         "tables": _tables(neighbours, actions, sit, src, val),
         "data": {"kind": kind, "situation": sit, "situation_sources": src, "profile": profile, "repeated": rep,
                  "neighbours": neighbours, "by_action": actions, "validation": val,
-                 "better": "lower" if LOWER_IS_BETTER[kind] else "higher"},
+                 "better": "lower" if LOWER_IS_BETTER[kind] else "higher",
+                 "n_episodes_of_kind": scope["n_kind"], "n_episodes_all_kinds": scope["n_all_kinds"],
+                 "case_counts_by_kind": scope["by_kind"], "typical_onset": typical},
         "evidence": [
-            f"Case base: {len(cb.cases)} recorded episodes from past projects; similarity = 1 / (1 + weighted distance "
-            f"on z-scores), weights from the {kind} situation profile "
+            _scope_line(scope, kind, pid),
+            f"Similarity = 1 / (1 + weighted distance on z-scores), weights from the {kind} situation profile "
             f"({', '.join(f'{f} {w:g}' for f, w in profile.items())}; other features 0.1).",
             f"Repeated = cases with similarity ≥ {REPEAT_THRESHOLD}; outcomes are recorded six months after onset, in "
             "the unit shown with each case.",

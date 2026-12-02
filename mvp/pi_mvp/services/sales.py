@@ -185,6 +185,7 @@ def _target_stacks(model: SD.HazardModel, group: list[dict], price_coef: float) 
                      "facing": Counter(u["facing"] for u in us).most_common(1)[0][0],
                      "bedroom_width_ft": BEDROOM_REF_FT + sum(u["x"]["bedroom_width"] for u in us) / len(us),
                      "price_change_to_average": _price_change_for_speed(math.exp(mean_score - s), price_coef)})
+    rows = [r for r in rows if r["relative_speed"] < 1.0]          # only stacks slower than the group's average
     rows.sort(key=lambda r: (r["score"], r["stack"]))
     flats = sorted(unsold, key=lambda u: (score[u["id"]], u["id"]))[:TOP_UNITS]
     units = [{"unit": u["id"], "facing": u["facing"], "floor": u["floor"],
@@ -263,7 +264,7 @@ def sales_diagnosis(repo: Repository, settings: Settings, project_id: str, tower
     bp = price_coefficient(repo)
     effects = _effects(model)
     pace = _pace_groups(units)
-    chosen_by = "requested"
+    chosen_by = "your selection"
     if tower is None and typology is None:
         tower, typology, chosen_by = pace[0]["tower"], pace[0]["typology"], "slowest booking pace"
     group, reference, label, ref_label = _select(units, tower, typology)
@@ -271,6 +272,9 @@ def sales_diagnosis(repo: Repository, settings: Settings, project_id: str, tower
     ratio = gap["observed_ratio"]
     cut = _price_change_for_speed(1 / ratio, bp) if ratio < 1 else 0.0
     stacks, flats = _target_stacks(model, group, bp)
+    completed = (repo.project(project_id).get("status") == "completed")
+    if completed:                    # nothing left to sell: no price cut or target stacks, only lessons for design
+        cut, stacks, flats = 0.0, [], []
     brief = _design_brief(effects)
     lopo = _lopo(repo)
     drags = [c for c in sorted(gap["contributions"], key=lambda c: c["log_effect"]) if c["log_effect"] < 0][:2]
@@ -283,7 +287,7 @@ def sales_diagnosis(repo: Repository, settings: Settings, project_id: str, tower
         f"({gap['reference_n']} flats).",
         f"Unexplained factor ×{gap['unexplained_factor']:.2f}: check lost-lead reasons, site-visit conversion, "
         "approach and view, the show flat and broker coverage for this group.",
-        _price_line(ratio, cut, label, ref_label),
+        *([] if completed else [_price_line(ratio, cut, label, ref_label)]),
         f"Price {_signed(PRICE_STEP)} vs similar flats changes booking speed ×{price10['speed']:.2f} "
         f"(95% interval {price10['lo']:.2f}–{price10['hi']:.2f}).",
     ]
@@ -325,5 +329,7 @@ def sales_diagnosis(repo: Repository, settings: Settings, project_id: str, tower
             "which is why it is in the model.",
             "The unexplained part needs CRM fields (lost-lead reasons, site-visit conversion) to diagnose further.",
             "A live project's unsold flats are censored at the data date; its pace can still change.",
+            *(["This project is completed: the diagnosis is retrospective, an input to the design brief of the next "
+               "project; no price or target-stack advice is given."] if completed else []),
         ],
     }

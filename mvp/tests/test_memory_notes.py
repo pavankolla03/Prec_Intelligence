@@ -207,3 +207,12 @@ def test_registered_tool_handler(repo, fresh):
     out = call_tool(repo, fresh, "search_memory", {"query": "payment plan", "k": 2})
     assert "error" not in out and set(out) == SHAPE
     assert out["data"]["notes"][0]["action"] == "payment-plan offer"
+
+
+
+def test_note_grounding_is_unit_aware():
+    """Notes are checked by the same rules as answers: a -0.18% median is not a ₹0.18 Cr saving."""
+    facts = {"median_pct": -0.18, "n": 18}
+    assert not mn._grounded("Forward-buy saved ₹0.18 Cr on 18 lakh", facts)
+    assert mn._grounded("Forward-buy: median -0.18% over 18 cases", facts)
+    assert not mn._grounded("1,22,000 tonnes", {"x": 122})

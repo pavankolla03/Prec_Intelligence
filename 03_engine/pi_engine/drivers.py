@@ -103,7 +103,9 @@ def scenario(pts: dict[str, PassThrough], exposure: dict, rates: dict[str, float
 
 def simulate(pts: dict[str, PassThrough], exposure: dict, rates: dict[str, float], lvl: np.ndarray, n: int = 4000,
              shock_sd: float = 0.3, seed: int = 1, control_lvl: dict[str, np.ndarray] | None = None) -> dict:
-    """Monte Carlo: coefficient uncertainty (multivariate normal) x shock-size uncertainty (scale ~ N(1, shock_sd))."""
+    """Monte Carlo: coefficient uncertainty (multivariate normal) x shock-size uncertainty (scale ~ N(1, shock_sd)).
+    Returns the P10/P50/P90 of the total impact, and the n total draws themselves ("total_draws"), so a caller can
+    combine the shock with another simulated quantity draw by draw instead of adding percentiles."""
     rng = np.random.default_rng(seed)
     scale = np.clip(rng.normal(1.0, shock_sd, n), 0.0, None)
     total = np.zeros(n)
@@ -123,7 +125,8 @@ def simulate(pts: dict[str, PassThrough], exposure: dict, rates: dict[str, float
     cum = np.cumsum(monthly, axis=1)
     return {"p10": float(np.percentile(total, 10)), "p50": float(np.percentile(total, 50)),
             "p90": float(np.percentile(total, 90)), "by_material": by_mat,
-            "monthly_p50": np.percentile(monthly, 50, axis=0), "peak_cum_p90": float(np.percentile(cum.max(axis=1), 90))}
+            "monthly_p50": np.percentile(monthly, 50, axis=0), "peak_cum_p90": float(np.percentile(cum.max(axis=1), 90)),
+            "total_draws": total}
 
 
 # ---------------------------------------------------------------- mitigation levers (P50, deterministic)

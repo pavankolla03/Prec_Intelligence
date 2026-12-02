@@ -42,8 +42,13 @@ def cmd_demo_db(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _footer(result: dict) -> str:
-    mode = f"AI ({result.get('model')})" if result.get("mode") == "llm" else "offline"
-    grounded = "grounded" if result.get("grounded") else f"UNGROUNDED {result.get('ungrounded') or []}"
+    mode = {"llm": f"AI ({result.get('model')})",
+            "offline-fallback": f"composed from tool outputs ({result.get('fallback') or 'AI reply unusable'})"
+            }.get(result.get("mode"), "offline")
+    problems = [*(result.get("ungrounded") or []),
+                *(f"{x} (opposite meaning)" for x in result.get("wrong_direction") or []),
+                *(f"{x} (wrong case kind)" for x in result.get("mislabelled") or [])]
+    grounded = "grounded" if result.get("grounded") else f"UNGROUNDED {problems}"
     tools = ", ".join(step.get("tool", "?") for step in result.get("tool_trace") or []) or "none"
     return f"-- mode: {mode} | {grounded} | tools: {tools}"
 
