@@ -59,6 +59,14 @@ TABLE_GLOSSARY: list[tuple[str, str, str, list[str]]] = [        # (name pattern
      ["GRN", "material receipt", "delivery note", "MRN"]),
     ("unit_attribute", "Unit attributes", "Design attributes of a flat: facing, corner, bedroom width, "
      "cross-ventilation and view.", ["flat features", "orientation", "unit features"]),
+    ("project_profile", "Project profile", "Location, product, contract and approval attributes of a project, used "
+     "to explain its sales, cost and schedule.", ["project attributes", "micro-market profile"]),
+    ("tower_profile", "Tower profile", "Design, launch, price and schedule attributes of one tower.",
+     ["tower attributes", "block profile"]),
+    ("sales_monthly", "Tower sales month", "Leads, site visits, bookings, cancellations, discount and marketing "
+     "spend of one tower in one month.", ["sales funnel", "monthly bookings"]),
+    ("macro_monthly", "Macro month", "Monthly market drivers: interest rates, price indices, wages, festivals, "
+     "monsoon and news indices.", ["macro drivers", "market indicators"]),
     ("unit", "Unit (flat)", "A saleable flat with its tower, floor, typology, area, price and booking status.",
      ["flat", "apartment", "inventory"]),
     ("case", "Case", "A past episode: the situation at onset, the action taken, the measured outcome and the "

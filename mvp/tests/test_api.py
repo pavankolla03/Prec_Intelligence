@@ -342,7 +342,7 @@ def test_ui_serves_only_allow_listed_files(client, path):
 
 def test_ui_has_every_tab_and_labelled_controls():
     html = (UI_DIR / "index.html").read_text(encoding="utf-8")
-    for tab in ["Ask", "Scenario lab", "Pattern memory", "Sales", "Loss", "Delivery", "Ontology"]:
+    for tab in ["Ask the swarm", "Factor atlas", "Towers", "What-if lab", "Project health", "Memory", "Data"]:
         assert f">{tab}</button>" in html
     labelled = set(re.findall(r'<label[^>]*\bfor="([^"]+)"', html))
     controls = set(re.findall(r'<(?:input|select|textarea)[^>]*\bid="([^"]+)"', html))
@@ -350,16 +350,18 @@ def test_ui_has_every_tab_and_labelled_controls():
 
 
 def test_ui_works_offline_without_external_resources():
-    for name in ("index.html", "app.js", "styles.css"):
-        text = (UI_DIR / name).read_text(encoding="utf-8")
+    for name in ("index.html", "app.js", "styles.css", "charts.js"):
+        text = (UI_DIR / name).read_text(encoding="utf-8").replace('"http://www.w3.org/2000/svg"', "")  # SVG namespace
         assert "http://" not in text and "https://" not in text and "@import" not in text
-    js = (UI_DIR / "app.js").read_text(encoding="utf-8")
-    assert not re.search(r"\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML|document\.write|\beval\(", js)
+    for name in ("app.js", "charts.js"):
+        js = (UI_DIR / name).read_text(encoding="utf-8")
+        assert not re.search(r"\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML|document\.write|\beval\(", js)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-def test_app_js_parses():
-    result = subprocess.run(["node", "--check", str(UI_DIR / "app.js")], capture_output=True, text=True, timeout=60)
+@pytest.mark.parametrize("name", ["app.js", "charts.js"])
+def test_app_js_parses(name):
+    result = subprocess.run(["node", "--check", str(UI_DIR / name)], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
 
 

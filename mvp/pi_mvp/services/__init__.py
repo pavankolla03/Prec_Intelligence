@@ -71,7 +71,102 @@ TOOL_SPECS: list[dict] = [
                     "required": ["query"], "additionalProperties": False}},
 ]
 
+# ---- v4: the factor engine (pi_mvp.factors) over the factor catalogue (pi_mvp.knowledge). The enums are fixed here so
+# the registry never has to read the catalogue on import; tests check them against the catalogue.
+TARGETS = ["cost", "schedule", "sales_velocity", "price_realisation", "cash"]
+DOMAINS = ["macro_finance", "materials_cost", "labour_execution", "approvals_regulatory", "location_market",
+           "product_design", "pricing_sales", "finance_contracts", "vendor_quality", "shocks_esg"]
+_TARGET = {"type": "string", "enum": TARGETS,
+           "description": "cost, schedule (delay), sales_velocity (bookings per month), price_realisation (achieved vs "
+                          "list price) or cash"}
+_PROJECT = {"type": "string", "description": "Project id, e.g. P15"}
+_FACTORS = "pi_mvp.factors.tools"
+
+TOOL_SPECS += [
+    {"name": "factor_search", "handler": f"{_FACTORS}:factor_search",
+     "description": "Search the factor knowledge base (researched factors across ten domains) by keywords and "
+                    "synonyms, optionally only factors that move one target or sit in one domain. Returns factor ids, "
+                    "what each moves and whether our tower data can measure it.",
+     "parameters": {"type": "object", "properties": {
+         "query": {"type": "string", "description": "Keywords, e.g. 'home loan rate', 'sand', 'vastu', 'festival'",
+                   "default": ""},
+         "target": _TARGET,
+         "domain": {"type": "string", "enum": DOMAINS},
+         "k": {"type": "integer", "default": 12}},
+         "additionalProperties": False}},
+    {"name": "factor_detail", "handler": f"{_FACTORS}:factor_detail",
+     "description": "One factor in full: mechanism, effect on each target with the research magnitude and sources, "
+                    "leading indicators, data needed, graph neighbours, and the estimate from our data with its "
+                    "agreement with the research when the factor is measurable.",
+     "parameters": {"type": "object", "properties": {
+         "factor_id": {"type": "string", "description": "Catalogue id from factor_search, e.g. F-MAC-EBLR"}},
+         "required": ["factor_id"], "additionalProperties": False}},
+    {"name": "factor_effect", "handler": f"{_FACTORS}:factor_effect",
+     "description": "Estimate one variable's effect on a target from our tower data (coefficient, confidence "
+                    "interval, n, the effect in plain words and the method), with the research prior, the blended "
+                    "estimate and whether data and research agree (supported, contradicted or inconclusive).",
+     "parameters": {"type": "object", "properties": {
+         "target": _TARGET,
+         "variable": {"type": "string", "description": "A measurable data variable, e.g. home_loan_rate, "
+                                                       "festival_flag, brand_score; factor_detail names the variables "
+                                                       "a factor links to"}},
+         "required": ["target", "variable"], "additionalProperties": False}},
+    {"name": "all_effects", "handler": f"{_FACTORS}:all_effects",
+     "description": "Rank every measurable variable by its effect on a target, from one joint model per data grain "
+                    "(so effects are adjusted for each other), with CIs and agreement with the research.",
+     "parameters": {"type": "object", "properties": {"target": _TARGET},
+                    "required": ["target"], "additionalProperties": False}},
+    {"name": "tower_compare", "handler": f"{_FACTORS}:tower_compare",
+     "description": "Rank all towers of the portfolio on a target, with portfolio percentiles; optionally only one "
+                    "project's towers.",
+     "parameters": {"type": "object", "properties": {
+         "target": {"type": "string", "default": "sales_velocity",
+                    "description": "What to rank on, e.g. sales_velocity (the default) or price_realisation"},
+         "project_id": _PROJECT,
+         "k": {"type": "integer", "default": 10}},
+         "additionalProperties": False}},
+    {"name": "tower_profile", "handler": f"{_FACTORS}:tower_profile",
+     "description": "Why one tower differs: its targets vs the portfolio, z-scores of its factor values, the "
+                    "attribution of its sales-velocity gap to each factor plus the unexplained rest, and its most "
+                    "similar towers with how they did.",
+     "parameters": {"type": "object", "properties": {
+         "project_id": _PROJECT,
+         "tower": {"type": "string", "description": "Tower id, e.g. T3"}},
+         "required": ["project_id", "tower"], "additionalProperties": False}},
+    {"name": "what_if", "handler": f"{_FACTORS}:what_if",
+     "description": "Multi-factor what-if for a project: the effect of several changes at once on sales velocity, "
+                    "price realisation, cost, schedule and cash over a horizon, each with P10/P50/P90 and the "
+                    "contribution of each change. Measurable variables use our data's estimates; research-only "
+                    "factors use the research prior, labelled as such.",
+     "parameters": {"type": "object", "properties": {
+         "changes": {"type": "object", "additionalProperties": {"type": "number"},
+                     "description": "Changes in natural units, e.g. {\"home_loan_rate\": 1.0} (+1 percentage point), "
+                                    "{\"brent_pct\": 30, \"sand_price_pct\": 15, \"avg_discount_pct\": 2, "
+                                    "\"marketing_spend_pct\": 20}; a catalogue factor id also works"},
+         "project_id": {**_PROJECT, "default": "P15"},
+         "horizon_months": {"type": "integer", "default": 12}},
+         "required": ["changes"], "additionalProperties": False}},
+    {"name": "validation_report", "handler": "pi_mvp.factors.validation:validation_report",
+     "description": "How far to trust the factor engine: for each planted effect in the synthetic data, the estimate, "
+                    "its CI and whether it recovers the truth, plus leave-one-project-out checks of the sales and "
+                    "cost-overrun models against simple baselines.",
+     "parameters": {"type": "object", "properties": {}, "additionalProperties": False}},
+]
+
 _BY_NAME = {t["name"]: t for t in TOOL_SPECS}
+
+
+def tool_available(name: str) -> bool:
+    """True when the tool is registered and its handler imports. Handlers resolve at call time, so a tool whose
+    module is not written yet stays registered; call_tool then raises ImportError (the API answers 503)."""
+    spec = _BY_NAME.get(name)
+    if spec is None:
+        return False
+    try:
+        _resolve(spec["handler"])
+    except (ImportError, AttributeError):
+        return False
+    return True
 
 
 def openai_tools() -> list[dict]:

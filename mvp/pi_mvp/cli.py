@@ -2,6 +2,7 @@
 
     python -m pi_mvp.cli demo-db [--path FILE] [--if-missing]
     python -m pi_mvp.cli ask "Will P15 hand over on time?" [--json]
+    python -m pi_mvp.cli swarm "question" [--live] [--agents 6] [--rounds 2]
     python -m pi_mvp.cli serve [--host 127.0.0.1] [--port 8765]
 
 Settings come from the environment (and the optional, git-ignored mvp/.env); see pi_mvp/config.py. With no
@@ -72,6 +73,34 @@ def cmd_ask(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def cmd_swarm(args: argparse.Namespace, settings: Settings) -> int:
+    """Answer one question with the agent swarm. Offline agents unless --live (then the configured model)."""
+    from pi_mvp.api import ensure_demo_db, make_llms
+    from pi_mvp.data.repository import Repository
+    from pi_mvp.swarm.orchestrator import run_swarm
+    ensure_demo_db(settings)
+    llm = None
+    if args.live:
+        llm, _, warning = make_llms(settings)
+        if warning:
+            print(warning, file=sys.stderr)
+    progress = (lambda e: print(f"  [{e['agent']}] {e['kind']}", file=sys.stderr)) if args.verbose else None
+    result = run_swarm(args.question, Repository(settings.db_url), settings, llm=llm, max_agents=args.agents,
+                       rounds=args.rounds, on_event=progress)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+        return 0
+    print(result["answer_md"])
+    print()
+    domains = len({f["domain"] for f in result["findings"]})
+    mode = f"AI ({result['model']})" if result["mode"] == "llm" else "offline agents"
+    grounded = "grounded" if result["grounded"] else f"UNGROUNDED {result['ungrounded']}"
+    degraded = f" | offline fallback: {', '.join(result['degraded'])}" if result["degraded"] else ""
+    print(f"-- swarm: {mode} | {grounded} | {len(result['findings'])} findings from {domains} domains | "
+          f"{result['usage']['llm_calls']} LLM calls | {result['elapsed_s']}s{degraded}")
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace, settings: Settings) -> int:
     """Start uvicorn with the API and the web UI."""
     import uvicorn
@@ -99,6 +128,15 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("question")
     ask.add_argument("--json", action="store_true", help="print the full result as JSON")
     ask.set_defaults(func=cmd_ask)
+
+    swarm = sub.add_parser("swarm", help="answer one question with the agent swarm")
+    swarm.add_argument("question")
+    swarm.add_argument("--live", action="store_true", help="use the configured model (default: offline agents)")
+    swarm.add_argument("--agents", type=int, default=6, help="domain agents (default 6)")
+    swarm.add_argument("--rounds", type=int, default=2, choices=(1, 2), help="rounds (default 2)")
+    swarm.add_argument("--verbose", action="store_true", help="print the event stream to stderr")
+    swarm.add_argument("--json", action="store_true", help="print the full result as JSON")
+    swarm.set_defaults(func=cmd_swarm)
 
     serve = sub.add_parser("serve", help="serve the API and the web UI")
     serve.add_argument("--host", default=DEFAULT_HOST, help=f"interface to bind (default {DEFAULT_HOST})")

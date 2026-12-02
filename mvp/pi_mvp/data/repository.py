@@ -15,6 +15,21 @@ from statistics import median
 from sqlalchemy import create_engine, text
 
 FACING = ("E", "N", "W", "S")
+MACRO_COLUMNS = ("month", "repo_rate", "home_loan_rate", "cpi_index", "wpi_steel", "wpi_cement", "sand_price",
+                 "aggregate_price", "labour_wage_index", "brent", "inr_usd", "it_hiring_index",
+                 "unsold_inventory_months", "festival_flag", "election_flag", "monsoon_rain_mm", "heatwave_days",
+                 "hydraa_news_index", "competitor_launches_hyd")
+PROJECT_PROFILE_COLUMNS = ("project_id", "micro_market", "it_hub_km", "metro_km", "orr_km", "social_infra_score",
+                           "flood_history", "launch_price_vs_market_pct", "brand_score", "amenities_score",
+                           "green_certified", "contract_type", "formwork", "approval_delay_months", "oc_delay_months",
+                           "rera_complaints", "channel_partner_share", "marketing_spend_per_unit_lakh",
+                           "subvention_offered", "typology_mix_2bhk_pct")
+TOWER_PROFILE_COLUMNS = ("project_id", "tower", "floors", "units_per_floor", "lifts_per_core", "main_road_facing",
+                         "park_adjacent", "launch_month", "list_price_sft", "achieved_price_sft", "construction_start",
+                         "planned_finish", "finish", "slip_days", "design_changes", "labour_shortfall_pct",
+                         "monsoon_months_in_structure")
+SALES_MONTHLY_COLUMNS = ("project_id", "tower", "month", "leads", "site_visits", "bookings", "cancellations",
+                         "avg_discount_pct", "marketing_spend_lakh", "cp_bookings", "competitor_launches_nearby")
 
 
 def _months_between(a: date, b: date) -> int:
@@ -159,6 +174,58 @@ class Repository:
             out.append({"id": r["id"], "project": r["project_id"], "tower": r["tower"], "floor": r["floor"],
                         "unit": r["unit_no"], "typology": r["type"], "facing": r["facing"], "price": r["price"],
                         "area_sft": r["area_sft"], "x": x, "sold_month": sold, "months_observed": r["sales_obs_months"]})
+        return out
+
+    # ------------------------------------------------------------------ v4 factor data (45 towers)
+    def macro_monthly(self) -> list[dict]:
+        """Monthly macro and market series (rates, prices, indices, festival/election flags, rain, news)."""
+        return self._q(f"SELECT {', '.join(MACRO_COLUMNS)} FROM pi_macro_monthly ORDER BY month")
+
+    def project_profiles(self) -> dict[str, dict]:
+        """{project_id: location, product, contract and sales-policy attributes}."""
+        rows = self._q(f"SELECT {', '.join(PROJECT_PROFILE_COLUMNS)} FROM pi_project_profile ORDER BY project_id")
+        return {r["project_id"]: r for r in rows}
+
+    def tower_profiles(self) -> list[dict]:
+        """One row per tower: layout, prices, construction dates, slip and execution facts."""
+        return self._q(f"SELECT {', '.join(TOWER_PROFILE_COLUMNS)} FROM pi_tower_profile ORDER BY project_id, tower")
+
+    def sales_monthly(self, project_id: str | None = None) -> list[dict]:
+        """The sales funnel per tower-month on sale (launch until sold out or the data date)."""
+        return self._q(f"SELECT {', '.join(SALES_MONTHLY_COLUMNS)} FROM pi_sales_monthly "
+                       + ("WHERE project_id = :p " if project_id else "") + "ORDER BY project_id, tower, month",
+                       **({"p": project_id} if project_id else {}))
+
+    def head_outcomes_v4(self) -> list[dict]:
+        """head_outcomes() plus contract type, escalation clause, vendor rating, design changes, wastage and
+        procurement delay per completed project and head."""
+        return self._q("SELECT project_id, head_id AS head, budget, final_cost, contract_type, escalation_clause, "
+                       "vendor_rating, design_changes, wastage_pct, procurement_delay_days FROM pi_head_outcomes "
+                       "ORDER BY project_id, head_id")
+
+    def activity_history_v4(self) -> list[dict]:
+        """activity_history() plus labour shortfall, design changes, formwork (None where it does not apply) and
+        approval wait per completed project, tower and activity."""
+        return self._q("SELECT project_id, activity_type, tower, planned_days, actual_days, monsoon_overlap, "
+                       "labour_shortfall_pct, design_changes, formwork, approval_wait_days FROM pi_activity_history "
+                       "ORDER BY project_id, tower, activity_type")
+
+    def units_v4(self, project_id: str | None = None) -> list[dict]:
+        """units() with x extended by the v4 layout attributes: vastu_entrance_E, vastu_entrance_N, kitchen_se,
+        master_sw, balconies, loading_pct. Also adds vastu_entrance and carpet_sft to each unit."""
+        rows = self._q("SELECT a.unit_id, a.vastu_entrance, a.kitchen_se, a.master_sw, a.balconies, a.carpet_sft, "
+                       "a.loading_pct FROM pi_unit_attributes a JOIN sales_units u ON u.id = a.unit_id "
+                       "WHERE u.deleted_at IS NULL" + (" AND u.project_id = :p" if project_id else ""),
+                       **({"p": project_id} if project_id else {}))
+        extra = {r["unit_id"]: r for r in rows}
+        out = []
+        for u in self.units(project_id):
+            a = extra[u["id"]]
+            x = u["x"] | {"vastu_entrance_E": float(a["vastu_entrance"] == "E"),
+                          "vastu_entrance_N": float(a["vastu_entrance"] == "N"), "kitchen_se": float(a["kitchen_se"]),
+                          "master_sw": float(a["master_sw"]), "balconies": float(a["balconies"]),
+                          "loading_pct": float(a["loading_pct"])}
+            out.append(u | {"x": x, "vastu_entrance": a["vastu_entrance"], "carpet_sft": a["carpet_sft"]})
         return out
 
     # ------------------------------------------------------------------ knowledge

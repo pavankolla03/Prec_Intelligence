@@ -64,9 +64,9 @@ def test_sqlalchemy_route_roundtrip(tables, tmp_path):
     assert counts == {t: len(s["rows"]) for t, s in tables.items()}
 
 
-def test_main_writes_bundle_without_url(demo, tmp_path, capsys):
+def test_main_writes_bundle_without_url(demo, tables, tmp_path, capsys):
     assert loader.main(["--db", str(demo), "--out", str(tmp_path / "b")]) == 0
-    assert "wrote 18 files" in capsys.readouterr().out
+    assert f"wrote {2 + len(tables)} files" in capsys.readouterr().out
 
 
 def test_main_missing_db(tmp_path):

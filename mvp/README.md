@@ -9,7 +9,35 @@ The **deterministic engines** (`../03_engine/pi_engine`) compute every number. A
 
 > All data is **synthetic**: a generated database shaped like a real cost-control system, with 15 projects and planted effects, so results can be checked against the truth. No client data is included.
 
-## What it does
+## v4: swarm intelligence over every factor
+
+v3 explained results with a handful of drivers. v4 widens this to every factor the research found, and checks each one against the data. The contract is [`SPEC_v4.md`](SPEC_v4.md).
+
+| Part | Where | What it does |
+|---|---|---|
+| Factor knowledge base | `pi_mvp/knowledge/factor_catalogue.json` | 190 researched factors in 10 domains: macro and finance, materials, labour, approvals, location, product design (including vastu), pricing and sales, contracts, vendors, and shocks. Each factor carries its effect on cost, schedule, sales velocity, price realisation and cash, plus cited sources. A causal graph of 647 edges links the factors. |
+| 45-tower data | `pi_mvp/data/` | Synthetic data for 15 projects × 3 towers, shaped like a cost-control system: macro months, project and tower profiles, the tower-month sales funnel, and the drivers of unit, head and activity outcomes. The planted effects are listed in `synthetic_truth.py`. |
+| Factor engine | `pi_mvp/factors/` | Deterministic, numpy and scipy only. One joint model per data grain: Poisson for tower-month bookings, a logit hazard for flats, least squares for heads and activities. Each data estimate is blended with the research prior and flagged *supported*, *contradicted* or *inconclusive*. The engine also covers tower ranking, the attribution of a tower's gap (explained vs unexplained), and a multi-factor what-if with P10–P90 ranges. |
+| Agent swarm | `pi_mvp/swarm/` | One agent per domain, working on a shared blackboard. Round 1: agents investigate in parallel. Round 2: agents read the board and build on each other's findings. A deterministic cross-checker then tests every claim against the data, and a synthesiser writes **one** grounded answer. With a model it runs through OpenRouter. It runs offline when no model is configured, and any agent whose model fails or runs out of budget falls back to offline. |
+| Console UI | `pi_mvp/ui/` | Ask the swarm (live agent lanes, blackboard and one answer with a factor-contribution chart), Factor atlas, Towers, What-if lab, Project health, Memory and Data. It uses hand-written SVG charts and no external resources. |
+| Validation | `scripts/validate_v4.py` | Measures recovery of the planted effects and runs leave-one-project-out checks. Output goes to `var/validation_v4.md`. |
+
+```bash
+../03_engine/.venv/bin/python -m pi_mvp.cli swarm "Why is T3 selling slower than T1 in P15?"          # offline agents
+../03_engine/.venv/bin/python -m pi_mvp.cli swarm "Oil +30% and home-loan rates +1%: impact on P15?" --live   # model
+../03_engine/.venv/bin/python scripts/validate_v4.py
+```
+
+Validation results on the synthetic data (they show the method works, not that real effects match):
+- **Planted effects:** 45 of 47 fall inside the 95% interval and all 47 have the right sign.
+- **Held-out projects:** compared with simple averages, the sales model's error is 37% lower, the cost-overrun model's 14% lower, and the schedule-slip model's 20% lower.
+
+New API endpoints:
+- `POST /api/swarm`, plus its Server-Sent Events stream `GET /api/swarm/{id}/events`, and `GET /api/swarm/{id}`;
+- `GET /api/factors[/{id}]`, `GET /api/effects/{target}`, `GET /api/towers[/{pid}/{tower}]`;
+- `POST /api/whatif`, `GET /api/catalogue/stats`, `GET /api/validation`.
+
+## What it does (v3 tools, still available)
 
 | Capability | Tool | Answers |
 |---|---|---|

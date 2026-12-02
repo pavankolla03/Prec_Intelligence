@@ -38,8 +38,9 @@ from typing import Annotated, Any, Literal
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
+from fastapi import Path as Path_
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -53,7 +54,8 @@ from pi_mvp.services import TOOL_SPECS, call_tool
 log = logging.getLogger("pi_mvp.api")
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
-UI_ASSETS = {"app.js": "text/javascript; charset=utf-8", "styles.css": "text/css; charset=utf-8"}
+UI_ASSETS = {"app.js": "text/javascript; charset=utf-8", "charts.js": "text/javascript; charset=utf-8",
+             "styles.css": "text/css; charset=utf-8"}
 NO_CACHE = {"Cache-Control": "no-cache"}
 DEMO_DB_NAME = "ccs_demo.db"
 DEFAULT_HOSTS = ("127.0.0.1", "localhost", "::1", "testserver")       # "testserver" is Starlette's TestClient
@@ -71,6 +73,10 @@ MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
 MAX_KEPT_OUTPUTS = 12          # tool outputs kept per conversation (earlier turns ground a follow-up's numbers)
 MAX_CONVERSATIONS = 200        # conversations kept in memory, least recently used dropped first
 MAX_BODY_BYTES = 64_000
+MAX_RUNNING_SWARMS = 3         # swarm runs at once; more get 429
+MAX_KEPT_SWARMS = 50           # finished runs kept in memory, oldest dropped first
+RUN_ID_PATTERN = r"^[a-f0-9]{32}$"
+TARGETS = ("cost", "schedule", "sales_velocity", "price_realisation", "cash")
 
 _PARAMS = {t["name"]: t["parameters"] for t in TOOL_SPECS}
 SCENARIO_KEYS = tuple(_PARAMS["run_scenario"]["properties"])
@@ -240,6 +246,19 @@ def _allowed_hosts(explicit: Iterable[str] | None) -> frozenset[str] | None:
     return None if "*" in names else frozenset(n.lower().strip("[]") for n in names)
 
 
+class SwarmRequest(_Strict):
+    question: str = Field(min_length=1, max_length=1000)
+    project_id: str | None = Field(default=None, pattern=ID_PATTERN)
+    max_agents: int = Field(default=6, ge=1, le=10)
+    rounds: int = Field(default=2, ge=1, le=2)
+
+
+class WhatIfRequest(_Strict):
+    changes: dict[str, float] = Field(min_length=1, max_length=20)
+    project_id: str | None = Field(default=None, pattern=ID_PATTERN)
+    horizon_months: int = Field(default=12, ge=1, le=60)
+
+
 # --------------------------------------------------------------------------------------------- backend
 class Backend:
     """What every endpoint needs: settings, the read-only repository and the language-model clients."""
@@ -252,6 +271,8 @@ class Backend:
         self.response_class = _response_class(_secrets(settings))
         self._conversations: OrderedDict[str, list[dict]] = OrderedDict()     # id -> recent tool outputs
         self._conversations_lock = threading.Lock()
+        self._swarms: OrderedDict[str, Any] = OrderedDict()                   # run id -> Blackboard
+        self._swarms_lock = threading.Lock()
 
     # ---- plumbing
     @property
@@ -397,6 +418,119 @@ class Backend:
         return {**layer, "saved_as": Path(saved).name}
 
 
+    # ---- v4: swarm, factors, towers, what-if
+    def start_swarm(self, req: SwarmRequest) -> dict:
+        question = " ".join(req.question.split())
+        if not question:
+            raise ApiError(400, "question is empty")
+        if req.project_id:
+            pid = self.check_project(req.project_id)
+            if not re.search(rf"\b{pid}\b", question, re.I):
+                question = f"{question} (project {pid})"
+        blackboard = _module("pi_mvp.swarm.blackboard")
+        orchestrator = _module("pi_mvp.swarm.orchestrator")
+        with self._swarms_lock:
+            if sum(1 for b in self._swarms.values() if not b.done) >= MAX_RUNNING_SWARMS:
+                raise ApiError(429, "too many swarm runs at once; wait for one to finish")
+            board = blackboard.Blackboard(question)
+            self._swarms[board.run_id] = board
+            while len(self._swarms) > MAX_KEPT_SWARMS:
+                oldest = next(iter(self._swarms))
+                if not self._swarms[oldest].done:
+                    break
+                self._swarms.popitem(last=False)
+
+        def work() -> None:
+            try:
+                orchestrator.run_swarm(question, self.repo, self.settings, llm=self.llm, max_agents=req.max_agents,
+                                       rounds=req.rounds, board=board)
+            except Exception as e:                          # noqa: BLE001 - logged; the client sees a generic error
+                log.exception("swarm run failed")
+                board.result = {"run_id": board.run_id, "error": "the swarm run failed; see the server log",
+                                "kind": type(e).__name__}
+                if not board.done:
+                    board.post_event("orchestrator", "done", {"run_id": board.run_id})
+
+        threading.Thread(target=work, name=f"swarm-{board.run_id[:8]}", daemon=True).start()
+        return {"run_id": board.run_id, "question": question, "mode": self.mode,
+                "model": getattr(self.llm, "model", None)}
+
+    def board(self, run_id: str) -> Any:
+        if not re.match(RUN_ID_PATTERN, run_id or ""):
+            raise ApiError(404, "unknown run")
+        with self._swarms_lock:
+            board = self._swarms.get(run_id)
+        if board is None:
+            raise ApiError(404, "unknown run")
+        return board
+
+    def swarm_result(self, run_id: str) -> dict:
+        board = self.board(run_id)
+        if board.result is None:
+            return {"run_id": run_id, "status": "running", "events": len(board.events())}
+        return {"status": "done" if "error" not in board.result else "failed", **board.result}
+
+    def swarm_events(self, run_id: str, after: int, accept: str) -> Response:
+        board = self.board(run_id)
+        secrets = _secrets(self.settings)
+        if "application/json" in (accept or "") and "text/event-stream" not in (accept or ""):
+            return self.json({"run_id": run_id, "done": board.done, "events": board.events(after)})
+
+        def stream():
+            for e in board.stream(after, timeout=120.0):
+                body = render_json(e, secrets).decode("utf-8")
+                yield f"id: {e['seq']}\nevent: {e['kind']}\ndata: {body}\n\n"
+            yield "event: end\ndata: {}\n\n"
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={**NO_CACHE, "X-Accel-Buffering": "no"})
+
+    def factors(self, q: str, domain: str | None, target: str | None, priority: str | None,
+                measurable: bool | None) -> dict:
+        catalogue = _module("pi_mvp.knowledge.catalogue")
+        datamap = _module("pi_mvp.factors.datamap")
+        try:
+            hits = catalogue.search(q or "", target=target, domain=domain, priority=priority, k=1000)
+        except ValueError as e:
+            raise ApiError(400, str(e)) from e
+        agreement = self._agreement_by_factor()
+        out = []
+        for h in hits:
+            f = catalogue.factor(h["id"])
+            links = datamap.CATALOGUE_LINKS.get(h["id"], [])
+            if measurable is not None and bool(links) != measurable:
+                continue
+            out.append({"id": f["id"], "name": f["name"], "domain": f["domain"], "priority": f["priority"],
+                        "affects": {t: {"direction": a.get("direction"), "strength": a.get("strength")}
+                                    for t, a in f["affects"].items()},
+                        "measurable": bool(links), "variables": links, "agreement": agreement.get(f["id"], []),
+                        "n_evidence": len(f.get("evidence") or [])})
+        return {"n": len(out), "factors": out, "domains": catalogue.domains()}
+
+    def _agreement_by_factor(self) -> dict[str, list[dict]]:
+        effects = _module("pi_mvp.factors.effects")
+        out: dict[str, list[dict]] = defaultdict(list)
+        for target in TARGETS:
+            for e in effects.all_effects(self.repo, target):
+                out[e["factor_id"]].append({"variable": e["variable"], "target": target,
+                                            "agreement": e["agreement"]})
+        return out
+
+    def towers(self, target: str) -> dict:
+        towers = _module("pi_mvp.factors.towers")
+        out = self.tool("tower_compare", target=target, k=100)
+        rows = {t["key"]: t for t in towers.tower_table(self.repo)}
+        out["data"]["table"] = [{k: v for k, v in rows[f"{t['project_id']}-{t['tower']}"].items() if k != "factors"}
+                                for t in out["data"]["towers"]]
+        return out
+
+    def catalogue_stats(self) -> dict:
+        catalogue = _module("pi_mvp.knowledge.catalogue")
+        datamap = _module("pi_mvp.factors.datamap")
+        return {**catalogue.stats(), "domains": catalogue.domains(), "n_measurable": len(datamap.CATALOGUE_LINKS),
+                "n_variables": len(datamap.DATA_MAP)}
+
+
 # --------------------------------------------------------------------------------------------- routes
 def _backend(request: Request) -> Backend:
     return request.app.state.backend
@@ -493,6 +627,68 @@ def ontology_profile(b: Api) -> dict:
 @router.post("/ontology/draft", response_model=None)
 def ontology_draft(b: Api) -> dict:
     return b.ontology_draft()
+
+
+@router.post("/swarm", response_model=None)
+def swarm_start(req: SwarmRequest, b: Api) -> dict:
+    return b.start_swarm(req)
+
+
+@router.get("/swarm/{run_id}/events", response_model=None)
+def swarm_events(run_id: str, request: Request, b: Api, after: Annotated[int, Query(ge=0, le=100_000)] = 0) -> Response:
+    return b.swarm_events(run_id, after, request.headers.get("accept", ""))
+
+
+@router.get("/swarm/{run_id}", response_model=None)
+def swarm_result(run_id: str, b: Api) -> dict:
+    return b.swarm_result(run_id)
+
+
+@router.get("/factors", response_model=None)
+def factors(b: Api, q: Annotated[str, Query(max_length=200)] = "",
+            domain: Annotated[str | None, Query(max_length=40)] = None,
+            target: Annotated[str | None, Query(max_length=40)] = None,
+            priority: Annotated[str | None, Query(max_length=10)] = None,
+            measurable: bool | None = None) -> dict:
+    return b.factors(q, domain, target, priority, measurable)
+
+
+@router.get("/factors/{factor_id}", response_model=None)
+def factor(factor_id: Annotated[str, Path_(pattern=r"^[A-Za-z0-9_-]{1,60}$")], b: Api) -> dict:
+    return b.tool("factor_detail", factor_id=factor_id)
+
+
+@router.get("/effects/{target}", response_model=None)
+def effects(target: str, b: Api) -> dict:
+    if target not in TARGETS:
+        raise ApiError(400, f"target must be one of {', '.join(TARGETS)}")
+    return b.tool("all_effects", target=target)
+
+
+@router.get("/towers", response_model=None)
+def towers(b: Api, target: Annotated[str, Query(max_length=40)] = "sales_velocity") -> dict:
+    return b.towers(target)
+
+
+@router.get("/towers/{pid}/{tower}", response_model=None)
+def tower(pid: str, tower: Annotated[str, Path_(pattern=TOWER_PATTERN)], b: Api) -> dict:
+    return b.tool("tower_profile", project_id=b.check_project(pid), tower=tower)
+
+
+@router.post("/whatif", response_model=None)
+def whatif(req: WhatIfRequest, b: Api) -> dict:
+    pid = b.check_project(req.project_id or b.default_project())
+    return b.tool("what_if", changes=req.changes, project_id=pid, horizon_months=req.horizon_months)
+
+
+@router.get("/validation", response_model=None)
+def validation(b: Api) -> dict:
+    return b.tool("validation_report")
+
+
+@router.get("/catalogue/stats", response_model=None)
+def catalogue_stats(b: Api) -> dict:
+    return b.catalogue_stats()
 
 
 @ui_router.get("/")

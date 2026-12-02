@@ -3,243 +3,173 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Precision Intelligence: cost, delivery and sales outlooks for construction projects, computed by deterministic engines.">
   <title>Precision Intelligence</title>
-  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/ui/styles.css">
+  <script src="/ui/charts.js" defer></script>
   <script src="/ui/app.js" defer></script>
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to content</a>
-
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true"></span>
-      <div class="brand-text">
-        <strong>Precision Intelligence</strong>
-        <span>Cost, delivery and sales outlooks from deterministic engines</span>
-      </div>
-    </div>
-    <div class="topbar-controls">
-      <label for="project-select" class="topbar-label">Project</label>
-      <select id="project-select" aria-describedby="project-note"></select>
-      <span id="status-chip" class="chip" role="status" aria-live="polite">Connecting…</span>
-    </div>
-  </header>
-
-  <div class="layout">
-    <nav class="tabs" role="tablist" aria-label="Sections" aria-orientation="vertical">
-      <button type="button" role="tab" id="tab-ask" aria-controls="panel-ask" data-tab="ask">Ask</button>
-      <button type="button" role="tab" id="tab-scenario" aria-controls="panel-scenario" data-tab="scenario">Scenario lab</button>
-      <button type="button" role="tab" id="tab-memory" aria-controls="panel-memory" data-tab="memory">Pattern memory</button>
-      <button type="button" role="tab" id="tab-sales" aria-controls="panel-sales" data-tab="sales">Sales</button>
-      <button type="button" role="tab" id="tab-loss" aria-controls="panel-loss" data-tab="loss">Loss</button>
-      <button type="button" role="tab" id="tab-delivery" aria-controls="panel-delivery" data-tab="delivery">Delivery</button>
-      <button type="button" role="tab" id="tab-ontology" aria-controls="panel-ontology" data-tab="ontology">Ontology</button>
-    </nav>
-
-    <main id="main" tabindex="-1">
-      <section class="project-strip" aria-label="Selected project">
-        <p id="project-note" class="project-note"></p>
-        <div id="project-cards" class="kpi-grid"></div>
-      </section>
-
-      <!-- Ask -->
-      <section id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" class="panel">
-        <header class="panel-head">
-          <h1>Ask</h1>
-          <p class="lede">Ask in plain words. The engines compute every number, and each answer is checked against their outputs.</p>
-        </header>
-        <form id="ask-form" class="card form-card" novalidate>
-          <label for="ask-input" class="field-label">Your question</label>
-          <textarea id="ask-input" rows="3" maxlength="2000" required
-                    placeholder="For example: will P15 hand over on time, and what would help?"></textarea>
-          <div class="chip-row" id="ask-examples" role="group" aria-label="Example questions"></div>
-          <div class="form-actions">
-            <button type="submit" class="btn primary" id="ask-submit">Ask</button>
-            <button type="button" class="btn ghost" id="ask-clear">Clear conversation</button>
-            <span class="hint">Ctrl or ⌘ + Enter to send</span>
-          </div>
-        </form>
-        <div id="ask-thread" class="thread" aria-live="polite"></div>
-        <details class="card disclosure" id="portfolio">
-          <summary>Portfolio overview</summary>
-          <div id="portfolio-body" class="disclosure-body" aria-live="polite"></div>
-        </details>
-      </section>
-
-      <!-- Scenario lab -->
-      <section id="panel-scenario" role="tabpanel" aria-labelledby="tab-scenario" class="panel" hidden>
-        <header class="panel-head">
-          <h1>Scenario lab</h1>
-          <p class="lede">Stress-test the remaining material cost for an external shock, then compare mitigation levers.</p>
-        </header>
-        <div class="two-col">
-          <form id="scn-text-form" class="card form-card" novalidate>
-            <label for="scn-text" class="field-label">Describe the shock in plain words</label>
-            <textarea id="scn-text" rows="3" maxlength="2000"
-                      placeholder="For example: a war pushes Brent up 40% from Jan 2027 for 6 months"></textarea>
-            <div class="chip-row" id="scn-examples" role="group" aria-label="Example scenarios"></div>
-            <div class="form-actions">
-              <button type="submit" class="btn primary">Parse and run</button>
-            </div>
-          </form>
-          <form id="scn-form" class="card form-card" novalidate>
-            <fieldset>
-              <legend class="field-label">Or set the shock directly</legend>
-              <div class="slider">
-                <label for="scn-brent">Brent crude change</label>
-                <input type="range" id="scn-brent" min="-50" max="150" step="5" value="30">
-                <output id="scn-brent-out" for="scn-brent">+30%</output>
-              </div>
-              <div class="slider">
-                <label for="scn-steel">Steel raw inputs change</label>
-                <input type="range" id="scn-steel" min="-50" max="100" step="5" value="15">
-                <output id="scn-steel-out" for="scn-steel">+15%</output>
-              </div>
-              <div class="slider">
-                <label for="scn-start">Shock starts</label>
-                <input type="month" id="scn-start" value="2027-01" min="2026-11" max="2028-12"
-                       pattern="\d{4}-\d{2}" placeholder="YYYY-MM">
-                <span class="slider-note">month</span>
-              </div>
-              <div class="slider">
-                <label for="scn-hold">Holds for</label>
-                <input type="range" id="scn-hold" min="0" max="18" step="1" value="6">
-                <output id="scn-hold-out" for="scn-hold">6 months</output>
-              </div>
-              <div class="slider">
-                <label for="scn-fade">Fades over</label>
-                <input type="range" id="scn-fade" min="0" max="12" step="1" value="4">
-                <output id="scn-fade-out" for="scn-fade">4 months</output>
-              </div>
-            </fieldset>
-            <div class="form-actions">
-              <button type="submit" class="btn primary">Run scenario</button>
-            </div>
-          </form>
-        </div>
-        <div id="scn-result" class="result" aria-live="polite"></div>
-      </section>
-
-      <!-- Pattern memory -->
-      <section id="panel-memory" role="tabpanel" aria-labelledby="tab-memory" class="panel" hidden>
-        <header class="panel-head">
-          <h1>Pattern memory</h1>
-          <p class="lede">Has this happened before, what did we do, and what worked? Search past situations and the lessons distilled from them.</p>
-        </header>
-        <form id="cases-form" class="card form-card inline-form" novalidate>
-          <div class="field">
-            <label for="cases-kind" class="field-label">Situation</label>
-            <select id="cases-kind"></select>
-          </div>
-          <fieldset class="seeing">
-            <legend class="field-label">What are you seeing? (optional; blank = today's data)</legend>
-            <div class="field">
-              <label for="cases-steel" class="field-label">Steel rate, 3-month change %</label>
-              <input type="number" id="cases-steel" step="0.1" min="-80" max="300" placeholder="e.g. 15">
-            </div>
-            <div class="field">
-              <label for="cases-brent" class="field-label">Brent, 3-month change %</label>
-              <input type="number" id="cases-brent" step="0.1" min="-80" max="300" placeholder="e.g. 30">
-            </div>
-            <div class="field">
-              <label for="cases-sales" class="field-label">Bookings vs plan %</label>
-              <input type="number" id="cases-sales" step="1" min="0" max="300" placeholder="e.g. 55">
-            </div>
-            <div class="field">
-              <label for="cases-monsoon" class="field-label">Monsoon</label>
-              <select id="cases-monsoon"><option value="">As today</option><option value="1">Yes</option><option value="0">No</option></select>
-            </div>
-          </fieldset>
-          <div class="form-actions">
-            <button type="submit" class="btn primary">Find similar situations</button>
-          </div>
-        </form>
-        <div id="cases-result" class="result" aria-live="polite"></div>
-
-        <form id="mem-form" class="card form-card inline-form" novalidate>
-          <div class="field grow">
-            <label for="mem-q" class="field-label">Search the memory</label>
-            <input type="search" id="mem-q" maxlength="500" placeholder="For example: steel rate contract" required>
-          </div>
-          <div class="field">
-            <label for="mem-kind" class="field-label">Kind</label>
-            <select id="mem-kind"><option value="">Any kind</option></select>
-          </div>
-          <div class="form-actions">
-            <button type="submit" class="btn primary">Search</button>
-            <button type="button" class="btn ghost" id="mem-build">Rebuild memory</button>
-          </div>
-        </form>
-        <div id="mem-result" class="result" aria-live="polite"></div>
-      </section>
-
-      <!-- Sales -->
-      <section id="panel-sales" role="tabpanel" aria-labelledby="tab-sales" class="panel" hidden>
-        <header class="panel-head">
-          <h1>Sales</h1>
-          <p class="lede">Why flats sell fast or slow: attribute effects from a time-to-sale model, and the gap a tower or typology shows against the rest of the project.</p>
-        </header>
-        <form id="sales-form" class="card form-card inline-form" novalidate>
-          <div class="field">
-            <label for="sales-tower" class="field-label">Tower</label>
-            <select id="sales-tower"></select>
-          </div>
-          <div class="field">
-            <label for="sales-typology" class="field-label">Typology</label>
-            <select id="sales-typology"><option value="">Any typology</option></select>
-          </div>
-          <div class="form-actions">
-            <button type="submit" class="btn primary">Diagnose</button>
-          </div>
-        </form>
-        <div id="sales-result" class="result" aria-live="polite"></div>
-      </section>
-
-      <!-- Loss -->
-      <section id="panel-loss" role="tabpanel" aria-labelledby="tab-loss" class="panel" hidden>
-        <header class="panel-head with-action">
-          <div>
-            <h1>Loss outlook</h1>
-            <p class="lede">Forecast final cost by budget head, with P10/P50/P90 and early-warning flags.</p>
-          </div>
-          <button type="button" class="btn ghost" id="loss-refresh">Refresh</button>
-        </header>
-        <div id="loss-result" class="result" aria-live="polite"></div>
-      </section>
-
-      <!-- Delivery -->
-      <section id="panel-delivery" role="tabpanel" aria-labelledby="tab-delivery" class="panel" hidden>
-        <header class="panel-head with-action">
-          <div>
-            <h1>Delivery outlook</h1>
-            <p class="lede">Chance of handing over by the target date, the activities driving delay, and recovery levers.</p>
-          </div>
-          <button type="button" class="btn ghost" id="delivery-refresh">Refresh</button>
-        </header>
-        <div id="delivery-result" class="result" aria-live="polite"></div>
-      </section>
-
-      <!-- Ontology -->
-      <section id="panel-ontology" role="tabpanel" aria-labelledby="tab-ontology" class="panel" hidden>
-        <header class="panel-head">
-          <h1>Ontology</h1>
-          <p class="lede">Profile the source schema, then draft a semantic layer (business terms, relationships, metrics) for review. Drafts stay pending until certified.</p>
-        </header>
-        <div class="card form-card">
-          <div class="form-actions">
-            <button type="button" class="btn primary" id="onto-profile">Profile schema</button>
-            <button type="button" class="btn ghost" id="onto-draft">Draft semantic layer</button>
-          </div>
-        </div>
-        <div id="onto-result" class="result" aria-live="polite"></div>
-      </section>
-    </main>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="brand"><span class="logo" aria-hidden="true">◆</span> Precision Intelligence <span class="tag">v4 · synthetic demo data</span></div>
+  <div class="top-controls">
+    <label for="project">Project</label>
+    <select id="project"></select>
+    <label for="tower">Tower</label>
+    <select id="tower"></select>
+    <span id="mode" class="chip" title="Answer engine">…</span>
+    <span id="datadate" class="muted"></span>
+    <button id="theme" type="button" class="ghost" aria-label="Switch light or dark theme">◐</button>
   </div>
-  <footer class="footer">
-    <p>All data shown is synthetic. Numbers come from the engines; the AI layer only routes questions and writes explanations.</p>
-  </footer>
+</header>
+
+<div class="layout">
+  <nav class="rail" aria-label="Sections">
+    <button type="button" class="nav active" data-view="ask" aria-current="page">Ask the swarm</button>
+    <button type="button" class="nav" data-view="atlas">Factor atlas</button>
+    <button type="button" class="nav" data-view="towers">Towers</button>
+    <button type="button" class="nav" data-view="whatif">What-if lab</button>
+    <button type="button" class="nav" data-view="health">Project health</button>
+    <button type="button" class="nav" data-view="memory">Memory</button>
+    <button type="button" class="nav" data-view="data">Data</button>
+    <div class="rail-foot muted" id="rail-stats"></div>
+  </nav>
+
+  <main id="main" tabindex="-1">
+    <!-- ================================================================ Ask the swarm -->
+    <section id="view-ask" class="view active" aria-labelledby="h-ask">
+      <h1 id="h-ask">Ask the swarm</h1>
+      <p class="lead">Ten specialist agents (one per factor domain) investigate your question, share findings on one board, get cross-checked against the 45-tower data, and agree on one answer.</p>
+      <form id="ask-form" class="ask-box">
+        <label for="question" class="sr">Question</label>
+        <textarea id="question" rows="2" maxlength="1000" placeholder="e.g. Why is T3 selling slower than T1?"></textarea>
+        <div class="ask-row">
+          <div id="examples" class="chips" aria-label="Example questions"></div>
+          <div class="ask-opts">
+            <label for="agents">Agents</label>
+            <select id="agents"><option>3</option><option>4</option><option>5</option><option selected>6</option><option>8</option><option>10</option></select>
+            <label for="rounds">Rounds</label>
+            <select id="rounds"><option value="1">1</option><option value="2" selected>2</option></select>
+            <button type="submit" class="primary" id="ask-btn">Ask</button>
+          </div>
+        </div>
+      </form>
+      <div id="swarm" class="hidden">
+        <div class="swarm-head"><h2>Live swarm</h2><span id="swarm-status" class="muted"></span></div>
+        <div id="lanes" class="lanes"></div>
+        <div class="split">
+          <div><h3>Blackboard</h3><div id="board" class="board" aria-live="polite"></div></div>
+          <div><h3>Answer</h3><div id="answer" class="answer"><p class="muted">The synthesised answer appears here when the agents finish.</p></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ Factor atlas -->
+    <section id="view-atlas" class="view" aria-labelledby="h-atlas">
+      <h1 id="h-atlas">Factor atlas</h1>
+      <p class="lead" id="atlas-lead">Every researched factor, what it moves, and whether our data agrees.</p>
+      <div class="filters">
+        <label for="atlas-q">Search</label><input id="atlas-q" type="search" placeholder="home loan, sand, vastu, HYDRAA…">
+        <label for="atlas-domain">Domain</label><select id="atlas-domain"><option value="">All domains</option></select>
+        <label for="atlas-target">Target</label>
+        <select id="atlas-target"><option value="">All targets</option><option value="cost">Cost</option><option value="schedule">Schedule</option><option value="sales_velocity">Sales velocity</option><option value="price_realisation">Price realisation</option><option value="cash">Cash</option></select>
+        <label for="atlas-priority">Priority</label>
+        <select id="atlas-priority"><option value="">Any</option><option>high</option><option>medium</option><option>low</option></select>
+        <label for="atlas-measurable" class="check"><input id="atlas-measurable" type="checkbox"> In our data only</label>
+      </div>
+      <div id="atlas-grid" class="grid"></div>
+    </section>
+
+    <!-- ================================================================ Towers -->
+    <section id="view-towers" class="view" aria-labelledby="h-towers">
+      <h1 id="h-towers">Towers</h1>
+      <div class="filters">
+        <label for="tower-target">Rank by</label>
+        <select id="tower-target"><option value="sales_velocity">Sales velocity</option><option value="price_realisation">Price realisation</option><option value="slip">Schedule slip</option><option value="cost_overrun">Cost overrun</option></select>
+        <span id="tower-summary" class="muted"></span>
+      </div>
+      <div class="split wide-left">
+        <div class="table-wrap"><table id="tower-table" class="data"></table></div>
+        <div id="tower-profile" class="card"><p class="muted">Pick a tower to see why it differs from the portfolio.</p></div>
+      </div>
+    </section>
+
+    <!-- ================================================================ What-if lab -->
+    <section id="view-whatif" class="view" aria-labelledby="h-whatif">
+      <h1 id="h-whatif">What-if lab</h1>
+      <p class="lead">Move several factors at once. Measured factors use our data's estimates; the rest use the research prior, labelled as such. Ranges are P10–P90.</p>
+      <form id="whatif-form" class="whatif">
+        <fieldset><legend>Macro</legend>
+          <label for="wi-home_loan_rate">Home-loan rate (pp)</label><input id="wi-home_loan_rate" type="range" min="-2" max="2" step="0.25" value="0">
+          <label for="wi-brent_pct">Brent crude (%)</label><input id="wi-brent_pct" type="range" min="-50" max="100" step="5" value="0">
+          <label for="wi-F-MAC-INR">Rupee shock (SD)</label><input id="wi-F-MAC-INR" type="range" min="-2" max="2" step="0.5" value="0">
+        </fieldset>
+        <fieldset><legend>Materials</legend>
+          <label for="wi-steel_pct">Steel (%)</label><input id="wi-steel_pct" type="range" min="-30" max="60" step="5" value="0">
+          <label for="wi-cement_pct">Cement (%)</label><input id="wi-cement_pct" type="range" min="-30" max="60" step="5" value="0">
+          <label for="wi-sand_price_pct">Sand (%)</label><input id="wi-sand_price_pct" type="range" min="-30" max="100" step="5" value="0">
+        </fieldset>
+        <fieldset><legend>Labour &amp; schedule</legend>
+          <label for="wi-labour_wage_pct">Wages (%)</label><input id="wi-labour_wage_pct" type="range" min="-10" max="40" step="2" value="0">
+          <label for="wi-labour_shortfall_pct">Labour shortfall (pp)</label><input id="wi-labour_shortfall_pct" type="range" min="-10" max="30" step="1" value="0">
+          <label for="wi-F-LAB-MONSOON">Monsoon severity (SD)</label><input id="wi-F-LAB-MONSOON" type="range" min="-2" max="3" step="0.5" value="0">
+        </fieldset>
+        <fieldset><legend>Market &amp; sales</legend>
+          <label for="wi-competitor_launches_nearby">Competitor launches</label><input id="wi-competitor_launches_nearby" type="range" min="-3" max="6" step="1" value="0">
+          <label for="wi-unsold_inventory_months">Unsold inventory (months)</label><input id="wi-unsold_inventory_months" type="range" min="-10" max="12" step="1" value="0">
+          <label for="wi-avg_discount_pct">Discount (pp)</label><input id="wi-avg_discount_pct" type="range" min="-3" max="6" step="0.5" value="0">
+          <label for="wi-marketing_spend_pct">Marketing spend (%)</label><input id="wi-marketing_spend_pct" type="range" min="-50" max="100" step="10" value="0">
+        </fieldset>
+        <div class="whatif-run">
+          <label for="wi-horizon">Horizon (months)</label>
+          <select id="wi-horizon"><option>6</option><option selected>12</option><option>18</option><option>24</option></select>
+          <button type="button" id="wi-reset" class="ghost">Reset</button>
+          <button type="submit" class="primary">Run what-if</button>
+        </div>
+      </form>
+      <div id="wi-results"></div>
+    </section>
+
+    <!-- ================================================================ Project health -->
+    <section id="view-health" class="view" aria-labelledby="h-health">
+      <h1 id="h-health">Project health</h1>
+      <div class="filters">
+        <label for="sc-text">Quick scenario</label>
+        <input id="sc-text" type="text" placeholder="oil +30% from Jan 2027 for 6 months">
+        <button type="button" id="sc-run" class="ghost">Run scenario</button>
+      </div>
+      <div id="health" class="cards"></div>
+    </section>
+
+    <!-- ================================================================ Memory -->
+    <section id="view-memory" class="view" aria-labelledby="h-memory">
+      <h1 id="h-memory">Memory</h1>
+      <form id="memory-form" class="filters">
+        <label for="mem-q">Search lessons</label>
+        <input id="mem-q" type="search" placeholder="slab cycle monsoon, steel spike, slow tower…">
+        <button type="submit" class="primary">Search</button>
+        <button type="button" id="mem-build" class="ghost">Rebuild memory</button>
+      </form>
+      <div id="memory" class="cards"></div>
+    </section>
+
+    <!-- ================================================================ Data -->
+    <section id="view-data" class="view" aria-labelledby="h-data">
+      <h1 id="h-data">Data</h1>
+      <div class="filters">
+        <button type="button" id="data-validation" class="ghost">Validation report</button>
+        <button type="button" id="data-profile" class="ghost">Schema profile</button>
+        <button type="button" id="data-draft" class="ghost">Draft semantic layer</button>
+      </div>
+      <div id="data" class="cards"></div>
+    </section>
+  </main>
+</div>
+
+<aside id="drawer" class="drawer" aria-hidden="true" aria-labelledby="drawer-title" role="dialog">
+  <button type="button" id="drawer-close" class="ghost close" aria-label="Close">✕</button>
+  <div id="drawer-body"></div>
+</aside>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

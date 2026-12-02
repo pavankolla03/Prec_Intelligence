@@ -1,980 +1,482 @@
-/* Precision Intelligence web UI. Plain JavaScript: no build step, no libraries, no network calls except to this API.
- *
- * How it works, in plain words:
- * - Every number on the page comes from an API response. The page only formats raw values for display (crore/lakh
- *   rupees and percentages, with the same rules as pi_mvp/fmt.py); it never computes a figure of its own.
- * - Tool outputs share one shape (headline, summary, tables, data, evidence, caveats), so a single renderer draws
- *   them all. Anything else (ontology profile, memory build) goes through a generic object renderer.
- * - Text from the server is inserted with textContent or through the small Markdown renderer below, which builds
- *   DOM nodes and never uses innerHTML, so an answer cannot inject markup or scripts.
- */
-"use strict";
-
-(() => {
-  // ------------------------------------------------------------------------------------------------ constants
-  const KIND_LABELS = {
-    "steel-spike": "Steel price spike",
-    "slab-cycle-slip": "Slab cycle slip",
-    "sales-slowdown": "Sales slowdown",
+/* Precision Intelligence console (v4). Vanilla JS, no network beyond this server, no innerHTML. */
+(function () {
+  "use strict";
+  const C = window.Charts;
+  const DOMAIN_COLOURS = {
+    macro_finance: "#4f7cff", materials_cost: "#e0803a", labour_execution: "#c2a400", approvals_regulatory: "#9b59b6",
+    location_market: "#16a085", product_design: "#e05297", pricing_sales: "#2e9e4f", finance_contracts: "#5d6d7e",
+    vendor_quality: "#b0503c", shocks_esg: "#d64541",
   };
-  const TOOL_LABELS = {
-    list_projects: "Portfolio",
-    loss_outlook: "Loss outlook",
-    delivery_outlook: "Delivery outlook",
-    run_scenario: "Scenario",
-    find_similar_cases: "Similar cases",
-    sales_diagnosis: "Sales diagnosis",
-    search_memory: "Memory search",
-  };
-  const ASK_EXAMPLES = [
-    "What happens to {pid}'s material cost if a war pushes oil up 30%?",
-    "Will {pid} hand over on time, and what would help?",
-    "Which budget heads will overrun on {pid}?",
-    "Why is tower T3 on {pid} selling slowly?",
-    "Has a steel price spike happened before, and what worked?",
-    "What lessons do we have on slab cycle delays?",
+  const TARGET_NAMES = { cost: "Cost", schedule: "Schedule", sales_velocity: "Sales velocity",
+                         price_realisation: "Price realisation", cash: "Cash" };
+  const EXAMPLES = [
+    "Why is T3 selling slower than T1?",
+    "What happens to budget and sales if home-loan rates rise 1% and steel rises 15%?",
+    "Which factors drive cost overruns across our 15 projects?",
+    "US-Iran war: oil +30%: impact on P15?",
+    "Will P15 hand over on time and what is delaying it?",
+    "Which factors matter most for selling 2BHK flats?",
   ];
-  const SCENARIO_EXAMPLES = [
-    "A war pushes Brent up 40% from Jan 2027 for 6 months",
-    "Oil up 25% and steel inputs up 20% from 2027-03, holding for 9 months",
-    "Brent falls 20% from 2027-02 for 4 months",
-  ];
-  // Headline cards per tool: [label, path in data, format]. A card is skipped when its value is missing.
-  const KPIS = {
-    loss_outlook: [
-      ["Budget", "budget", "inr"],
-      ["Forecast final cost (P50)", "eac.p50", "inr"],
-      ["Forecast loss (P50)", "forecast_loss", "inr"],
-      ["Chance of a loss", "p_loss", "pct"],
-    ],
-    delivery_outlook: [
-      ["P50 handover", "p50_finish", "text"],
-      ["P80 handover", "p80_finish", "text"],
-      ["Chance on time", "p_on_time", "pct"],
-      ["Days late at P50", "days_late_p50", "days"],
-    ],
-    run_scenario: [
-      ["Cost impact (P50)", "totals.p50", "inr"],
-      ["Cost impact (P90)", "totals.p90", "inr"],
-      ["Share of remaining spend", "share_of_remaining", "pct"],
-      ["Remaining material spend", "remaining_spend", "inr"],
-    ],
-    sales_diagnosis: [
-      ["Observed pace ratio", "gap.observed_ratio", "times"],
-      ["Explained by attributes", "gap.explained_factor", "times"],
-      ["Unexplained factor", "gap.unexplained_factor", "times"],
-      ["Price change to restore pace", "recommendations.price_change_to_restore", "signedPct"],
-    ],
-    find_similar_cases: [
-      ["Close past cases", "repeated.cases", "int"],
-      ["Search error reduction", "validation.improvement_profile", "pct"],
-    ],
-  };
-  const QUANTILE_LABELS = { totals: "Cost impact on remaining materials", eac: "Forecast final cost (EAC)" };
-  const QUANTILE_PRIORITY = ["total", "eac", "loss", "impact", "cost"];
-  const HISTORY_TURNS = 4;
-  const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+  const state = { meta: null, domains: {}, project: null, tower: null, loaded: {}, es: null, towerRows: [], sort: null };
+  const $ = id => document.getElementById(id);
 
-  const state = { meta: null, project: null, tab: "ask", loaded: {}, history: [], conversationId: null, portfolioLoaded: false };
-  let requestCounter = 0;
-
-  // ------------------------------------------------------------------------------------------------ DOM helpers
-  const $ = (id) => document.getElementById(id);
-
-  function append(node, children) {
-    for (const child of children.flat(Infinity)) {
-      if (child === undefined || child === null || child === false) continue;
-      node.append(child instanceof Node ? child : String(child));
+  // ------------------------------------------------------------------------------------------------ helpers
+  function h(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") n.className = v;
+      else if (k === "text") n.textContent = v;
+      else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else if (k === "style") n.setAttribute("style", v);
+      else n.setAttribute(k, v === true ? "" : String(v));
     }
-    return node;
-  }
-
-  function el(tag, attrs, ...children) {
-    const node = document.createElement(tag);
-    for (const [key, value] of Object.entries(attrs || {})) {
-      if (value === undefined || value === null || value === false) continue;
-      if (key === "class") node.className = value;
-      else if (key === "text") node.textContent = String(value);
-      else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
-      else node.setAttribute(key, value === true ? "" : String(value));
+    for (const kid of kids.flat()) {
+      if (kid === null || kid === undefined || kid === false) continue;
+      n.appendChild(typeof kid === "string" || typeof kid === "number" ? document.createTextNode(String(kid)) : kid);
     }
-    return append(node, children);
+    return n;
   }
-
-  function loading(message) {
-    return el("div", { class: "loading", role: "status" }, el("span", { class: "spinner", "aria-hidden": "true" }), message);
+  const clear = n => { while (n.firstChild) n.removeChild(n.firstChild); return n; };
+  const pct = (x, d) => (x === null || x === undefined ? "n/a" : (x * 100).toFixed(d === undefined ? 1 : d) + "%");
+  const sgn = (x, d) => (x >= 0 ? "+" : "") + Number(x).toFixed(d === undefined ? 2 : d);
+  function inr(x) {
+    if (x === null || x === undefined) return "n/a";
+    const a = Math.abs(x), s = x < 0 ? "-" : "";
+    if (a >= 1e7) return `${s}₹${(a / 1e7).toFixed(2)} Cr`;
+    if (a >= 1e5) return `${s}₹${(a / 1e5).toFixed(1)} L`;
+    return `${s}₹${Math.round(a).toLocaleString("en-IN")}`;
   }
-
-  function errorBox(message) {
-    return el("div", { class: "error-box", role: "alert", text: message });
+  function toast(msg) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => t.classList.remove("show"), 4000);
   }
-
-  function setBusy(button, busy) {
-    if (button) button.disabled = busy;
-  }
-
-  // ------------------------------------------------------------------------------------------------ formatting
-  function inr(x, digits = 2) {
-    if (typeof x !== "number" || !Number.isFinite(x)) return "n/a";
-    const sign = x < 0 ? "-" : "";
-    const a = Math.abs(x);
-    if (a >= 1e7) return `${sign}₹${(a / 1e7).toFixed(digits)} Cr`;
-    if (a >= 1e5) return `${sign}₹${(a / 1e5).toFixed(digits >= 1 ? 1 : 0)} L`;
-    return `${sign}₹${Math.round(a).toLocaleString("en-IN")}`;
-  }
-
-  function pct(x, digits = 1) {
-    return typeof x === "number" && Number.isFinite(x) ? `${(x * 100).toFixed(digits)}%` : "n/a";
-  }
-
-  function formatValue(value, kind) {
-    if (typeof value !== "number") return String(value);
-    switch (kind) {
-      case "inr": return inr(value);
-      case "pct": return pct(value);
-      case "signedPct": return `${value > 0 ? "+" : ""}${pct(value)}`;
-      case "times": return `×${value.toFixed(2)}`;
-      case "days": return `${value} day${value === 1 ? "" : "s"}`;
-      case "int": return value.toLocaleString("en-IN");
-      default: return String(value);
-    }
-  }
-
-  function signed(value, unit) {
-    return `${value > 0 ? "+" : ""}${value}${unit}`;
-  }
-
-  function months(value) {
-    return `${value} month${Number(value) === 1 ? "" : "s"}`;
-  }
-
-  function humanize(key) {
-    const text = String(key).replace(/_/g, " ").trim();
-    return /^(eac|id|fk|sql|pid)$/i.test(text) ? text.toUpperCase() : text.charAt(0).toUpperCase() + text.slice(1);
-  }
-
-  function getPath(obj, path) {
-    return path.split(".").reduce((acc, key) => (acc && typeof acc === "object" ? acc[key] : undefined), obj);
-  }
-
-  function isScalar(v) {
-    return v === null || ["string", "number", "boolean"].includes(typeof v);
-  }
-
-  function cellText(v) {
-    if (v === null || v === undefined || v === "") return "—";
-    if (typeof v === "number") return Number.isInteger(v) ? v.toLocaleString("en-IN") : String(Number(v.toFixed(4)));
-    if (typeof v === "boolean") return v ? "yes" : "no";
-    if (Array.isArray(v)) return v.map(cellText).join(", ");
-    if (typeof v === "object") return Object.entries(v).map(([k, x]) => `${k}: ${cellText(x)}`).join("; ");
-    return String(v);
-  }
-
-  const NUMERIC_RE = /^[-+−]?(?:₹)?[\d,]*\.?\d+(?:\s?(?:%|Cr|L|days?))?$|^×[\d.]+$/;
-  function isNumeric(v) {
-    return typeof v === "number" || (typeof v === "string" && NUMERIC_RE.test(v.trim()));
-  }
-
-  // ------------------------------------------------------------------------------------------------ HTTP
-  async function api(path, options = {}) {
-    const { method, body } = options;
-    const init = { method: method || (body === undefined ? "GET" : "POST"), headers: { Accept: "application/json" } };
-    if (body !== undefined) {
-      init.headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(body);
-    }
-    let response;
-    try {
-      response = await fetch(path, init);
-    } catch {
-      throw new Error("Cannot reach the server. Check that it is still running.");
-    }
+  async function api(path, opts) {
+    opts = opts || {};
+    const init = { method: opts.method || "GET", headers: { Accept: "application/json" } };
+    if (opts.body !== undefined) { init.body = JSON.stringify(opts.body); init.headers["Content-Type"] = "application/json"; }
+    const r = await fetch(path, init);
     let data = null;
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
-    }
-    if (!response.ok) throw new Error((data && data.error) || `Request failed (HTTP ${response.status}).`);
+    try { data = await r.json(); } catch (e) { data = null; }
+    if (!r.ok) throw new Error((data && data.error) || `HTTP ${r.status}`);
     return data;
   }
+  function loading(target, text) { clear(target).appendChild(h("p", { class: "muted", text: text || "Loading…" })); }
+  function fail(target, err) { clear(target).appendChild(h("p", { class: "badge contradicted", text: String(err.message || err) })); }
+  const domainName = k => (state.domains[k] && state.domains[k].name) || k;
+  const laneStyle = k => `--lane:${DOMAIN_COLOURS[k] || "var(--accent)"}`;
 
-  /** Show a spinner in `container`, run `fetcher`, then render. A newer request on the same container wins. */
-  async function load(container, message, fetcher, render, button) {
-    const token = String(++requestCounter);
-    container.dataset.request = token;
-    container.replaceChildren(loading(message));
-    container.setAttribute("aria-busy", "true");
-    setBusy(button, true);
-    try {
-      const result = await fetcher();
-      if (container.dataset.request === token) container.replaceChildren(...[render(result)].flat());
-      return result;
-    } catch (err) {
-      if (container.dataset.request === token) container.replaceChildren(errorBox(err.message));
-      return null;
-    } finally {
-      if (container.dataset.request === token) container.removeAttribute("aria-busy");
-      setBusy(button, false);
-    }
-  }
-
-  // ------------------------------------------------------------------------------------------------ Markdown
-  const INLINE_RE = /(`[^`]+`)|(\*\*[^*]+?\*\*)|(__[^_]+?__)|(\*[^*\s][^*]*?\*)/g;
-
-  function inline(text) {
-    const source = String(text).replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");     // links render as their text
-    const frag = document.createDocumentFragment();
-    let last = 0;
-    for (const m of source.matchAll(INLINE_RE)) {
-      if (m.index > last) frag.append(source.slice(last, m.index));
-      const token = m[0];
-      if (m[1]) frag.append(el("code", { text: token.slice(1, -1) }));
-      else if (m[2] || m[3]) frag.append(el("strong", {}, inline(token.slice(2, -2))));
-      else frag.append(el("em", {}, inline(token.slice(1, -1))));
-      last = m.index + token.length;
-    }
-    if (last < source.length) frag.append(source.slice(last));
-    return frag;
-  }
-
-  const TABLE_SEP_RE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
-  const LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
-
-  function splitRow(line) {
-    let text = line.trim();
-    if (text.startsWith("|")) text = text.slice(1);
-    if (text.endsWith("|")) text = text.slice(0, -1);
-    return text.split("|").map((cell) => cell.trim());
-  }
-
-  function parseTable(lines, start) {
-    const head = splitRow(lines[start]);
-    const rightAligned = splitRow(lines[start + 1]).map((c) => c.endsWith(":"));
-    let i = start + 2;
-    const rows = [];
-    while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(splitRow(lines[i++]));
-    const numeric = head.map((_, c) => rightAligned[c] || (rows.length > 0 && rows.every((r) => !r[c] || isNumeric(r[c].replace(/\*/g, "")))));
-    const table = el("table", {},
-      el("thead", {}, el("tr", {}, head.map((h, c) => el("th", { scope: "col", class: numeric[c] ? "num" : null }, inline(h))))),
-      el("tbody", {}, rows.map((r) => el("tr", {}, head.map((_, c) => el("td", { class: numeric[c] ? "num" : null }, inline(r[c] || "")))))));
-    return { node: el("div", { class: "table-wrap", tabindex: "0", role: "region", "aria-label": "Table" }, table), next: i };
-  }
-
-  function parseList(lines, start) {
-    const items = [];
-    let i = start;
-    while (i < lines.length) {
-      const m = LIST_RE.exec(lines[i]);
-      if (m) {
-        items.push({ indent: m[1].length, ordered: /\d/.test(m[2]), text: m[3] });
-      } else if (items.length && /^\s{2,}\S/.test(lines[i])) {
-        items[items.length - 1].text += ` ${lines[i].trim()}`;
-      } else {
-        break;
-      }
-      i += 1;
-    }
-    const top = el(items[0].ordered ? "ol" : "ul");
-    const base = items[0].indent;
-    let lastItem = null;
-    let sub = null;
-    for (const item of items) {
-      const li = el("li", {}, inline(item.text));
-      if (item.indent > base && lastItem) {
-        if (!sub) {
-          sub = el(item.ordered ? "ol" : "ul");
-          lastItem.append(sub);
-        }
-        sub.append(li);
-      } else {
-        top.append(li);
-        lastItem = li;
-        sub = null;
-      }
-    }
-    return { node: top, next: i };
-  }
-
-  /** Headings, paragraphs, lists (two levels), pipe tables, block quotes, rules, code fences, bold/italic/code. */
-  function renderMarkdown(markdown) {
-    const root = el("div", { class: "md" });
-    const lines = String(markdown || "").replace(/\r\n?/g, "\n").split("\n");
-    let paragraph = [];
-    const flush = () => {
-      if (paragraph.length) root.append(el("p", {}, inline(paragraph.join(" "))));
-      paragraph = [];
+  /* A tiny Markdown renderer for answers: headings, bullets, bold, paragraphs and pipe tables. */
+  function markdown(md) {
+    const root = h("div");
+    let list = null, table = null;
+    const inline = text => {
+      const span = h("span");
+      text.split(/(\*\*[^*]+\*\*)/g).forEach(part => {
+        if (part.startsWith("**") && part.endsWith("**")) span.appendChild(h("strong", { text: part.slice(2, -2) }));
+        else if (part) span.appendChild(document.createTextNode(part));
+      });
+      return span;
     };
-    let i = 0;
-    while (i < lines.length) {
-      const line = lines[i];
-      let m;
-      if (!line.trim()) {
-        flush();
-        i += 1;
-      } else if (line.trim().startsWith("```")) {
-        flush();
-        const buffer = [];
-        i += 1;
-        while (i < lines.length && !lines[i].trim().startsWith("```")) buffer.push(lines[i++]);
-        root.append(el("pre", { text: buffer.join("\n") }));
-        i += 1;
-      } else if ((m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line))) {
-        flush();
-        root.append(el(`h${Math.min(6, m[1].length + 2)}`, {}, inline(m[2])));
-        i += 1;
-      } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
-        flush();
-        root.append(el("hr"));
-        i += 1;
-      } else if (line.includes("|") && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1])) {
-        flush();
-        const table = parseTable(lines, i);
-        root.append(table.node);
-        i = table.next;
-      } else if (LIST_RE.test(line)) {
-        flush();
-        const list = parseList(lines, i);
-        root.append(list.node);
-        i = list.next;
-      } else if (/^\s*>/.test(line)) {
-        flush();
-        const quote = [];
-        while (i < lines.length && /^\s*>/.test(lines[i])) quote.push(lines[i++].replace(/^\s*>\s?/, ""));
-        root.append(el("blockquote", {}, inline(quote.join(" "))));
-      } else {
-        paragraph.push(line.trim());
-        i += 1;
+    for (const raw of String(md || "").split("\n")) {
+      const line = raw.trimEnd();
+      if (/^\s*\|/.test(line)) {
+        if (/^\s*\|[\s|:-]+\|\s*$/.test(line)) continue;
+        const cells = line.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+        if (!table) { table = h("table", { class: "data" }); root.appendChild(h("div", { class: "table-wrap" }, table));
+          table.appendChild(h("tr", {}, cells.map(c => h("th", { text: c })))); }
+        else table.appendChild(h("tr", {}, cells.map(c => h("td", {}, inline(c)))));
+        continue;
       }
+      table = null;
+      const m = line.match(/^(#{1,4})\s+(.*)$/);
+      if (m) { list = null; root.appendChild(h(m[1].length <= 2 ? "h2" : "h3", { text: m[2] })); continue; }
+      const b = line.match(/^\s*[-*]\s+(.*)$/);
+      if (b) { if (!list) { list = h("ul"); root.appendChild(list); } list.appendChild(h("li", {}, inline(b[1]))); continue; }
+      list = null;
+      if (line.trim()) root.appendChild(h("p", {}, inline(line)));
     }
-    flush();
     return root;
   }
 
-  // ------------------------------------------------------------------------------------------------ result rendering
-  function renderTable(table, highlight) {
-    const rows = table.rows || [];
-    const columns = table.columns && table.columns.length ? table.columns : (rows[0] || []).map((_, i) => `Column ${i + 1}`);
-    const numeric = columns.map((_, c) => rows.length > 0 && rows.every((r) => r[c] === null || r[c] === undefined || isNumeric(r[c])));
-    const node = el("table", {},
-      table.title ? el("caption", { text: table.title }) : null,
-      el("thead", {}, el("tr", {}, columns.map((col, c) => el("th", { scope: "col", class: numeric[c] ? "num" : null, text: col })))),
-      el("tbody", {}, rows.map((r) => el("tr", {}, columns.map((_, c) => el("td", { class: numeric[c] ? "num" : null, text: cellText(r[c]) }))))));
-    return el("div", {
-      class: highlight ? "table-wrap highlight" : "table-wrap",
-      tabindex: "0", role: "region", "aria-label": table.title || "Table",
-    }, node);
-  }
-
-  function kpiCard(label, value) {
-    return el("div", { class: "kpi" }, el("div", { class: "kpi-label", text: label }), el("div", { class: "kpi-value", text: value }));
-  }
-
-  function kpiCards(out) {
-    const cards = (KPIS[out.tool] || [])
-      .map(([label, path, kind]) => {
-        const value = getPath(out.data, path);
-        return value === undefined || value === null ? null : kpiCard(label, formatValue(value, kind));
-      })
-      .filter(Boolean);
-    return cards.length ? el("div", { class: "kpi-grid" }, cards) : null;
-  }
-
-  const QUANTILE_KEY_RE = /^(.*?)[_ ]?p(10|50|90)$/i;
-
-  /** Objects (not arrays) inside `data` that carry numeric p10, p50 and p90 values, e.g. data.totals or data.eac. */
-  function findQuantiles(obj, path = [], depth = 0, found = []) {
-    if (!obj || typeof obj !== "object" || Array.isArray(obj) || depth > 3) return found;
-    const groups = {};
-    for (const [key, value] of Object.entries(obj)) {
-      const m = QUANTILE_KEY_RE.exec(key);
-      if (m && typeof value === "number" && Number.isFinite(value)) {
-        groups[m[1]] = groups[m[1]] || {};
-        groups[m[1]][`p${m[2]}`] = value;
-      }
+  /* Any registry tool output: headline, summary, tables, caveats. */
+  function toolCard(out, title) {
+    const card = h("div", { class: "card" });
+    if (title) card.appendChild(h("h3", { text: title }));
+    card.appendChild(h("div", { class: "headline", text: out.headline || "" }));
+    if (out.summary && out.summary.length) card.appendChild(h("ul", {}, out.summary.map(s => h("li", { text: s }))));
+    (out.tables || []).forEach(t => card.appendChild(tableEl(t)));
+    if (out.caveats && out.caveats.length) {
+      card.appendChild(h("details", {}, h("summary", { class: "muted", text: "Caveats and evidence" }),
+        h("ul", {}, out.caveats.concat(out.evidence || []).map(s => h("li", { class: "muted", text: s })))));
     }
-    for (const [prefix, g] of Object.entries(groups)) {
-      if ("p10" in g && "p50" in g && "p90" in g) found.push({ path: [...path, prefix].filter(Boolean), ...g });
-    }
-    for (const [key, value] of Object.entries(obj)) {
-      if (value && typeof value === "object" && !Array.isArray(value)) findQuantiles(value, [...path, key], depth + 1, found);
-    }
-    return found;
+    return card;
+  }
+  function tableEl(t) {
+    const table = h("table", { class: "data" });
+    table.appendChild(h("tr", {}, (t.columns || []).map(c => h("th", { text: c }))));
+    (t.rows || []).slice(0, 60).forEach(r => table.appendChild(h("tr", {}, r.map(c => h("td", { text: c === null ? "" : String(c) })))));
+    return h("div", {}, h("h3", { text: t.title || "" }), h("div", { class: "table-wrap" }, table));
   }
 
-  function quantileRank(q) {
-    const joined = q.path.join(" ").toLowerCase();
-    const index = QUANTILE_PRIORITY.findIndex((word) => joined.includes(word));
-    return index < 0 ? QUANTILE_PRIORITY.length : index;
-  }
-
-  function quantileBar(q, reference) {
-    const money = Math.max(Math.abs(q.p10), Math.abs(q.p90)) >= 1000;
-    const show = (v) => (money ? inr(v) : String(Number(v.toFixed(3))));
-    const values = [q.p10, q.p50, q.p90].concat(reference ? [reference.value] : []);
-    let lo = Math.min(...values);
-    let hi = Math.max(...values);
-    if (lo > 0 && lo < (hi - lo) * 2) lo = 0;                // anchor wide positive ranges at zero
-    const pad = (hi - lo) * 0.06 || Math.abs(hi) * 0.05 || 1;
-    lo -= lo === 0 ? 0 : pad;
-    hi += pad;
-    const at = (v) => `${((v - lo) / (hi - lo)) * 100}%`;
-    const track = el("div", {
-      class: "qbar-track", role: "img",
-      "aria-label": `P10 ${show(q.p10)}, P50 ${show(q.p50)}, P90 ${show(q.p90)}${reference ? `; ${reference.label} ${show(reference.value)}` : ""}`,
+  // ------------------------------------------------------------------------------------------------ navigation
+  function show(view) {
+    document.querySelectorAll(".nav").forEach(b => {
+      const on = b.dataset.view === view;
+      b.classList.toggle("active", on);
+      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     });
-    if (lo < 0 && hi > 0) {
-      const zero = el("div", { class: "qbar-zero" });
-      zero.style.left = at(0);
-      track.append(zero);
-    }
-    const band = el("div", { class: "qbar-band" });
-    band.style.left = at(q.p10);
-    band.style.width = `${((q.p90 - q.p10) / (hi - lo)) * 100}%`;
-    const mark = el("div", { class: "qbar-mark" });
-    mark.style.left = at(q.p50);
-    track.append(band, mark);
-    if (reference) {
-      const ref = el("div", { class: "qbar-ref" });
-      ref.style.left = at(reference.value);
-      track.append(ref);
-    }
-    const label = QUANTILE_LABELS[q.path[q.path.length - 1]] || humanize(q.path.join(" ") || "Range");
-    return el("div", { class: "qbar" },
-      el("div", { class: "qbar-title", text: `${label}: P10 / P50 / P90` }),
-      track,
-      el("div", { class: "qbar-legend" },
-        el("span", {}, "P10 ", el("strong", { text: show(q.p10) })),
-        el("span", {}, "P50 ", el("strong", { text: show(q.p50) })),
-        el("span", {}, "P90 ", el("strong", { text: show(q.p90) })),
-        reference ? el("span", { class: "ref" }, `${reference.label} `, el("strong", { text: show(reference.value) })) : null));
+    document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${view}`));
+    const loaders = { atlas: loadAtlas, towers: loadTowers, health: loadHealth };
+    if (loaders[view] && !state.loaded[view]) { state.loaded[view] = true; loaders[view](); }
+    $("main").focus({ preventScroll: true });
   }
 
-  function quantileSection(out) {
-    const found = findQuantiles(out.data).sort((a, b) => quantileRank(a) - quantileRank(b));
-    if (!found.length) return null;
-    const best = found[0];
-    const budget = out.data && typeof out.data.budget === "number" && best.path.includes("eac")
-      ? { label: "Budget", value: out.data.budget } : null;
-    return quantileBar(best, budget);
+  // ------------------------------------------------------------------------------------------------ ask the swarm
+  function startSwarm(question) {
+    if (state.es) state.es.close();
+    $("swarm").classList.remove("hidden");
+    clear($("lanes")); clear($("board"));
+    clear($("answer")).appendChild(h("p", { class: "muted", text: "Agents are working…" }));
+    $("swarm-status").textContent = "planning…";
+    $("ask-btn").disabled = true;
+    const lanes = {}, cards = {};
+    const body = { question, project_id: state.project, max_agents: Number($("agents").value), rounds: Number($("rounds").value) };
+    api("/api/swarm", { method: "POST", body }).then(run => {
+      $("swarm-status").textContent = `run ${run.run_id.slice(0, 8)} · ${run.mode === "ai" ? "AI · " + run.model : "offline agents"}`;
+      const es = new EventSource(`/api/swarm/${run.run_id}/events`);
+      state.es = es;
+      const on = (kind, fn) => es.addEventListener(kind, ev => fn(JSON.parse(ev.data)));
+      on("plan", e => {
+        const p = e.payload;
+        $("swarm-status").textContent += ` · targets: ${p.targets.map(t => TARGET_NAMES[t] || t).join(", ")} · planner: ${p.planner}`;
+        p.domains.forEach(d => {
+          const lane = h("div", { class: "lane busy", style: laneStyle(d) },
+            h("span", { class: "count", text: "0" }), h("div", { class: "name", text: domainName(d) }),
+            h("div", { class: "state", text: "planning" }));
+          lanes[d] = lane; $("lanes").appendChild(lane);
+        });
+      });
+      const laneState = (d, text, busy) => {
+        const l = lanes[d]; if (!l) return;
+        l.querySelector(".state").textContent = text;
+        l.classList.toggle("busy", busy); l.classList.toggle("done", !busy);
+      };
+      on("thinking", e => laneState(e.agent, e.payload.status === "done" ? `round ${e.payload.round} done` : `round ${e.payload.round}: investigating`, e.payload.status !== "done"));
+      on("tool_call", e => laneState(e.agent, `using ${e.payload.tool}`, true));
+      on("error", e => laneState(e.agent, e.payload.degraded ? "offline fallback" : "error", true));
+      on("finding", e => {
+        const f = e.payload;
+        const card = findingCard(f);
+        cards[f.id] = card;
+        $("board").prepend(card);
+        if (lanes[f.agent]) { const c = lanes[f.agent].querySelector(".count"); c.textContent = String(Number(c.textContent) + 1); laneState(f.agent, "posted a finding", true); }
+      });
+      on("check", e => {
+        const p = e.payload, card = cards[p.finding];
+        if (card && p.check) { const b = card.querySelector(".chk"); b.className = `badge chk ${p.check}`; b.textContent = checkText(p.check); }
+      });
+      on("answer", () => { $("swarm-status").textContent += " · synthesising"; });
+      const finish = () => {
+        es.close(); $("ask-btn").disabled = false;
+        Object.keys(lanes).forEach(d => laneState(d, "done", false));
+        api(`/api/swarm/${run.run_id}`).then(renderAnswer).catch(err => fail($("answer"), err));
+      };
+      on("done", finish);
+      es.addEventListener("end", () => es.close());
+      es.onerror = () => { if (es.readyState === EventSource.CLOSED) return; es.close(); finish(); };
+    }).catch(err => { $("ask-btn").disabled = false; fail($("answer"), err); });
   }
-
-  function listOf(items) {
-    return el("ul", { class: "list" }, items.map((item) => el("li", { text: isScalar(item) ? cellText(item) : JSON.stringify(item) })));
+  const checkText = c => ({ supported: "✓ supported", contradicted: "✗ contradicted", inconclusive: "? inconclusive",
+                            untested: "research only", conflict: "conflict" }[c] || c);
+  function findingCard(f) {
+    const ev = { research: "Research", data: "Our data", both: "Both" }[f.evidence] || f.evidence;
+    return h("article", { class: "finding", style: laneStyle(f.domain) },
+      h("div", { class: "meta" }, h("strong", { text: `${f.id} · ${domainName(f.agent)}` }),
+        h("span", { text: `round ${f.round}` }), h("span", { class: `badge ${f.evidence}`, text: ev }),
+        h("span", { class: `badge chk ${f.check}`, text: checkText(f.check) }),
+        f.target ? h("span", { class: "badge", text: TARGET_NAMES[f.target] || f.target }) : null),
+      h("div", { class: "claim", text: f.claim }),
+      (f.factor_ids.length || f.builds_on.length) ? h("div", { class: "meta" },
+        f.factor_ids.map(id => h("span", { class: "fchip", text: id })),
+        f.builds_on.length ? h("span", { text: `builds on ${f.builds_on.join(", ")}` }) : null) : null);
   }
-
-  function requestCard(request) {
-    const spec = request.spec || {};
-    const rows = [
-      ["Project", spec.project_id],
-      ["Brent change", spec.brent_change_pct !== undefined ? signed(spec.brent_change_pct, "%") : undefined],
-      ["Steel inputs change", spec.steel_inputs_change_pct !== undefined ? signed(spec.steel_inputs_change_pct, "%") : undefined],
-      ["Starts", spec.start_month],
-      ["Holds for", spec.hold_months !== undefined ? months(spec.hold_months) : undefined],
-      ["Fades over", spec.fade_months !== undefined ? months(spec.fade_months) : undefined],
-    ].filter(([, v]) => v !== undefined && v !== null);
-    const how = { llm: "AI parser", rules: "rule-based parser", form: "the form" }[request.parsed_by] || request.parsed_by;
-    const assumptions = request.assumptions;
-    let assumptionNode = null;
-    if (Array.isArray(assumptions) && assumptions.length) assumptionNode = listOf(assumptions);
-    else if (assumptions && typeof assumptions === "object" && Object.keys(assumptions).length) assumptionNode = renderGeneric(assumptions, 1);
-    else if (typeof assumptions === "string" && assumptions) assumptionNode = el("p", { text: assumptions });
-    return el("article", { class: "card" },
-      el("h3", { text: "Scenario used" }),
-      el("p", { class: "muted", text: `Read by ${how}.` }),
-      el("dl", { class: "kv" }, rows.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: String(v) })])),
-      assumptionNode ? el("h4", { text: "Assumptions" }) : null,
-      assumptionNode);
-  }
-
-  function notesCard(out) {
-    const evidence = out.evidence || [];
-    const caveats = out.caveats || [];
-    return el("article", { class: "card" },
-      evidence.length ? el("details", { class: "sub" }, el("summary", { text: `Method and evidence (${evidence.length})` }), listOf(evidence)) : null,
-      caveats.length ? el("details", { class: "sub" }, el("summary", { text: `Caveats (${caveats.length})` }), listOf(caveats)) : null,
-      out.data ? el("details", { class: "sub" }, el("summary", { text: "Structured data (JSON)" }), el("pre", { text: JSON.stringify(out.data, null, 2) })) : null);
-  }
-
-  /** Render one tool output in the common shape, or fall back to the generic renderer. Returns a list of nodes. */
-  function renderResult(out) {
-    if (!out || typeof out !== "object") return [el("p", { class: "empty", text: "No result." })];
-    if (!("headline" in out)) return [genericCard("Result", out)];
-    const head = el("article", { class: "card result-head" },
-      el("div", { class: "badge-row" },
-        el("span", { class: "badge neutral", text: TOOL_LABELS[out.tool] || out.tool || "Result" }),
-        out.project_id ? el("span", { class: "badge", text: out.project_id }) : null),
-      el("p", { class: "headline", text: out.headline || "" }),
-      kpiCards(out),
-      quantileSection(out),
-      (out.summary || []).length ? el("ul", { class: "summary" }, out.summary.map((line) => el("li", { text: line }))) : null);
-    const parts = [head];
-    if (out.request) parts.push(requestCard(out.request));
-    for (const table of out.tables || []) parts.push(renderTable(table, /lever/i.test(table.title || "")));
-    if ((out.evidence || []).length || (out.caveats || []).length || out.data) parts.push(notesCard(out));
-    return parts;
-  }
-
-  function objectsTable(rows) {
-    const columns = [];
-    for (const row of rows.slice(0, 50)) {
-      for (const key of Object.keys(row)) if (!columns.includes(key) && columns.length < 10) columns.push(key);
-    }
-    return renderTable({ columns: columns.map(humanize), rows: rows.map((r) => columns.map((c) => r[c])) }, false);
-  }
-
-  function sizeNote(value) {
-    if (Array.isArray(value)) return ` (${value.length})`;
-    if (value && typeof value === "object") return ` (${Object.keys(value).length})`;
-    return "";
-  }
-
-  const isRecord = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-  const hasNested = (row) => Object.values(row).some((v) => v && typeof v === "object" && !(Array.isArray(v) && v.every(isScalar)));
-
-  function itemTitle(row, index) {
-    const name = row.name || row.term || row.title || row.id || `Item ${index + 1}`;
-    return typeof row.row_count === "number" ? `${name} (${row.row_count.toLocaleString("en-IN")} rows)` : String(name);
-  }
-
-  /** Any JSON value: objects become key/value lists and collapsible sections, flat records become a table, and
-   *  records that hold further lists (e.g. a table with its columns) become one collapsible item each. */
-  function renderGeneric(value, depth = 0) {
-    if (value === null || value === undefined) return el("p", { class: "empty", text: "—" });
-    if (Array.isArray(value)) {
-      if (!value.length) return el("p", { class: "empty", text: "None." });
-      if (value.every(isRecord) && value.some(hasNested) && depth < 3) {
-        return el("div", {}, value.map((row, i) => el("details", { class: "sub" },
-          el("summary", { text: itemTitle(row, i) }), renderGeneric(row, depth + 1))));
-      }
-      if (value.every(isRecord)) return objectsTable(value);
-      return el("ul", { class: "list" }, value.map((v) => el("li", {}, isScalar(v) ? cellText(v) : renderGeneric(v, depth + 1))));
-    }
-    if (typeof value !== "object") return el("p", { text: cellText(value) });
-    const entries = Object.entries(value);
-    const flat = entries.filter(([, v]) => isScalar(v) || (Array.isArray(v) && v.every(isScalar)));
-    const nested = entries.filter((entry) => !flat.includes(entry));
-    const parts = [];
-    if (flat.length) parts.push(el("dl", { class: "kv" }, flat.flatMap(([k, v]) => [el("dt", { text: humanize(k) }), el("dd", { text: cellText(v) })])));
-    for (const [key, v] of nested) {
-      const body = depth >= 3 ? el("pre", { text: JSON.stringify(v, null, 2) }) : renderGeneric(v, depth + 1);
-      parts.push(el("details", { class: "sub", open: depth === 0 && nested.length <= 4 }, el("summary", { text: humanize(key) + sizeNote(v) }), body));
-    }
-    return el("div", { class: "generic" }, parts);
-  }
-
-  function genericCard(title, value, badges = []) {
-    return el("article", { class: "card result-head" },
-      el("div", { class: "badge-row" }, el("span", { class: "badge neutral", text: title }), badges),
-      renderGeneric(value));
-  }
-
-  // ------------------------------------------------------------------------------------------------ status and projects
-  function renderStatus(health) {
-    const chip = $("status-chip");
-    if (!health) {
-      chip.className = "chip error";
-      chip.textContent = "API unreachable";
-      return;
-    }
-    const ai = health.mode === "ai";
-    chip.className = ai ? "chip ai" : "chip offline";
-    chip.textContent = ai ? `AI · ${health.model || health.model_main}` : "Offline";
-    chip.title = health.warning || (ai
-      ? "Questions are routed and explained by the AI model; every number still comes from the engines."
-      : "Deterministic keyword router and template answers; no AI calls.");
-  }
-
-  function currentProject() {
-    return (state.meta && state.meta.projects.find((p) => p.id === state.project)) || null;
-  }
-
-  function renderProjectSelect() {
-    const select = $("project-select");
-    const groups = [["live", "Live"], ["completed", "Completed"]];
-    const known = new Set(groups.map(([s]) => s));
-    const make = (p) => el("option", { value: p.id, text: p.name || p.id });
-    select.replaceChildren(
-      ...groups.map(([status, label]) => {
-        const items = state.meta.projects.filter((p) => p.status === status);
-        return items.length ? el("optgroup", { label }, items.map(make)) : null;
-      }).filter(Boolean),
-      ...state.meta.projects.filter((p) => !known.has(p.status)).map(make));
-    select.value = state.project;
-  }
-
-  function renderProjectStrip() {
-    const p = currentProject();
-    const cards = $("project-cards");
-    if (!p) {
-      cards.replaceChildren();
-      $("project-note").textContent = "";
-      return;
-    }
-    $("project-note").textContent = p.status === "live"
-      ? `${p.name}: live, data as of ${p.data_date}.`
-      : `${p.name}: completed project, part of the history the engines learn from.`;
-    cards.replaceChildren(
-      kpiCard("Status", p.status === "live" ? "Live" : "Completed"),
-      kpiCard("Budget", inr(p.budget)),
-      kpiCard("Start", p.start_date || "—"),
-      p.status === "live" ? kpiCard("Data date", p.data_date || "—") : kpiCard("Handed over", p.end_date || "—"),
-      kpiCard("Target handover", p.target_handover || "—"),
-      kpiCard("Towers", (p.towers || []).join(", ") || "—"));
-  }
-
-  function renderTowerOptions() {
-    const p = currentProject();
-    const towers = (p && p.towers) || [];
-    $("sales-tower").replaceChildren(
-      el("option", { value: "", text: "All towers (diagnose the slowest)" }),
-      ...towers.map((t) => el("option", { value: t, text: t })));
-  }
-
-  function renderExamples() {
-    const pid = state.project || "P15";
-    $("ask-examples").replaceChildren(...ASK_EXAMPLES.map((template) => {
-      const question = template.replace("{pid}", pid);
-      return el("button", { type: "button", class: "chip-btn", text: question, onclick: () => askQuestion(question) });
-    }));
-  }
-
-  function setProject(pid) {
-    state.project = pid;
-    state.loaded = {};
-    for (const id of ["sales-result", "cases-result", "scn-result"]) $(id).replaceChildren();
-    renderProjectStrip();
-    renderTowerOptions();
-    renderExamples();
-    showTabContent(state.tab);
-  }
-
-  // ------------------------------------------------------------------------------------------------ Ask
-  function groundedBadge(res) {
-    if (res.grounded === true) {
-      return el("span", { class: "badge ok", title: "Every number in the answer was found in a tool output.", text: "Grounded ✓" });
-    }
-    if (res.grounded === false) {
-      const n = (res.ungrounded || []).length + (res.wrong_direction || []).length + (res.mislabelled || []).length;
-      return el("span", { class: "badge warn", title: "Some numbers were not found in any tool output.", text: `Ungrounded ⚠${n ? ` (${n})` : ""}` });
-    }
-    return null;
-  }
-
-  function traceSection(res) {
-    const trace = res.tool_trace || [];
-    if (!trace.length) return null;
-    const outputs = res.tool_outputs || [];
-    const aligned = outputs.length === trace.length;
-    const items = trace.map((step, i) => el("li", {},
-      el("code", { text: step.tool || "tool" }),
-      el("code", { class: "trace-args", text: JSON.stringify(step.arguments || {}) }),
-      step.headline ? el("p", { text: step.headline }) : null,
-      step.error ? el("p", { class: "trace-error", text: `Error: ${step.error}` }) : null,
-      aligned && outputs[i] && outputs[i].headline
-        ? el("details", { class: "sub" }, el("summary", { text: "Show this tool's output" }), el("div", { class: "result" }, renderResult(outputs[i])))
-        : null));
-    return el("details", { class: "trace sub" },
-      el("summary", { text: `Tool trace (${trace.length} call${trace.length === 1 ? "" : "s"})` }),
-      el("ol", { class: "trace-list" }, items));
-  }
-
   function renderAnswer(res) {
-    const ai = res.mode === "llm" || res.mode === "ai";
-    const fallback = res.mode === "offline-fallback";
-    const ungrounded = res.ungrounded || [];
-    const wrongDirection = res.wrong_direction || [];
-    const mislabelled = res.mislabelled || [];
-    const chip = ai
-      ? el("span", { class: "chip ai", text: `AI · ${res.model || "model"}` })
-      : fallback
-        ? el("span", { class: "chip offline", title: res.fallback || "", text: "Composed from tool outputs (AI reply incomplete)" })
-        : el("span", { class: "chip offline", text: "Offline" });
-    return [
-      el("div", { class: "badge-row" }, chip, groundedBadge(res)),
-      renderMarkdown(res.answer_md || "_No answer._"),
-      ungrounded.length
-        ? el("details", { class: "sub" }, el("summary", { text: `Numbers not found in tool outputs (${ungrounded.length})` }), listOf(ungrounded))
-        : null,
-      wrongDirection.length
-        ? el("details", { class: "sub" }, el("summary", { text: `Numbers with the opposite meaning to the tools (${wrongDirection.length})` }), listOf(wrongDirection))
-        : null,
-      mislabelled.length
-        ? el("details", { class: "sub" }, el("summary", { text: `Counts tied to the wrong case kind (${mislabelled.length})` }), listOf(mislabelled))
-        : null,
-      traceSection(res),
-    ].filter(Boolean);
-  }
-
-  async function askQuestion(text) {
-    const input = $("ask-input");
-    const question = String(text || "").trim();
-    if (!question) {
-      input.focus();
-      return;
-    }
-    input.value = question;
-    const answer = el("div", { class: "card answer" });
-    const exchange = el("article", { class: "exchange" }, el("div", { class: "question", text: question }), answer);
-    $("ask-thread").append(exchange);
-    exchange.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    const history = state.history.slice(-HISTORY_TURNS);
-    const body = { question, history };
-    if (state.conversationId) body.conversation_id = state.conversationId;
-    const res = await load(answer, "Working on it…", () => api("/api/ask", { body }), renderAnswer, $("ask-submit"));
-    if (res) {
-      if (res.conversation_id) state.conversationId = res.conversation_id;
-      state.history.push({ role: "user", content: question }, { role: "assistant", content: String(res.answer_md || "").slice(0, 4000) });
-      input.value = "";
+    const box = clear($("answer"));
+    if (res.error) { fail(box, new Error(res.error)); return; }
+    box.appendChild(h("span", { class: `grounded ${res.grounded ? "ok" : "bad"}`,
+      text: res.grounded ? "✓ Every number traced to a tool output" : `⚠ Ungrounded: ${res.ungrounded.join(", ")}` }));
+    box.appendChild(h("span", { class: "muted", text: `  ${res.findings.length} findings · ${new Set(res.findings.map(f => f.domain)).size} domains · ${res.elapsed_s}s · ${res.mode}${res.model ? " · " + res.model : ""}` }));
+    if (res.synthesis_note) box.appendChild(h("p", { class: "muted", text: res.synthesis_note }));
+    if (Object.keys(res.degraded || {}).length) box.appendChild(h("p", { class: "muted", text: `Offline fallback for: ${Object.keys(res.degraded).map(domainName).join(", ")}` }));
+    box.appendChild(markdown(res.answer_md));
+    const ft = (res.factor_table || []).filter(r => r.contribution !== null && r.contribution !== undefined).slice(0, 12);
+    if (ft.length) {
+      box.appendChild(h("h3", { text: "Factor contributions (standardised effect; research prior where not measured)" }));
+      box.appendChild(C.diverging(ft.map(r => ({ label: r.factor.replace(/\s*\(F-[A-Z0-9_-]+\)$/, "").slice(0, 34),
+        value: r.contribution, color: DOMAIN_COLOURS[r.domain] })), { label: "factor contributions" }));
+      const t = h("table", { class: "data" }, h("tr", {}, ["Factor", "Target", "Research says", "Our data says", "Agreement"].map(c => h("th", { text: c }))));
+      res.factor_table.forEach(r => t.appendChild(h("tr", {}, [r.factor, TARGET_NAMES[r.target] || r.target, r.research, r.data]
+        .map(c => h("td", { text: c })), h("td", {}, h("span", { class: `badge ${r.agreement === "research only" ? "untested" : r.agreement}`, text: r.agreement })))));
+      box.appendChild(h("div", { class: "table-wrap" }, t));
     }
   }
 
-  // ------------------------------------------------------------------------------------------------ Scenario lab
-  const SLIDERS = [
-    ["scn-brent", (v) => signed(v, "%")],
-    ["scn-steel", (v) => signed(v, "%")],
-    ["scn-hold", months],
-    ["scn-fade", months],
-  ];
-
-  function syncOutputs() {
-    for (const [id, format] of SLIDERS) $(`${id}-out`).textContent = format(Number($(id).value));
+  // ------------------------------------------------------------------------------------------------ factor atlas
+  let atlasTimer = null;
+  function loadAtlas() {
+    const q = new URLSearchParams();
+    if ($("atlas-q").value.trim()) q.set("q", $("atlas-q").value.trim());
+    ["domain", "target", "priority"].forEach(k => { const v = $(`atlas-${k}`).value; if (v) q.set(k, v); });
+    if ($("atlas-measurable").checked) q.set("measurable", "true");
+    const grid = $("atlas-grid");
+    loading(grid);
+    api(`/api/factors?${q}`).then(res => {
+      clear(grid);
+      $("atlas-lead").textContent = `${res.n} factors shown. Arrows: what a rise in the factor does to each target. Badges: whether our 45-tower data agrees.`;
+      if (!res.factors.length) grid.appendChild(h("p", { class: "muted", text: "No factors match these filters." }));
+      res.factors.forEach(f => grid.appendChild(factorCard(f)));
+    }).catch(err => fail(grid, err));
   }
-
-  function syncSliders(spec) {
-    if (!spec) return;
-    const fields = { "scn-brent": "brent_change_pct", "scn-steel": "steel_inputs_change_pct", "scn-hold": "hold_months", "scn-fade": "fade_months" };
-    for (const [id, key] of Object.entries(fields)) if (typeof spec[key] === "number") $(id).value = String(spec[key]);
-    if (spec.start_month) $("scn-start").value = spec.start_month;
-    syncOutputs();
+  function factorCard(f) {
+    const agree = f.agreement.map(a => a.agreement);
+    const best = agree.includes("contradicted") ? "contradicted" : agree.includes("supported") ? "supported" : agree.length ? "inconclusive" : null;
+    return h("button", { type: "button", class: "fcard", style: laneStyle(f.domain), onclick: () => openFactor(f.id) },
+      h("div", { class: "row" }, h("span", { class: "fchip", text: f.id }), h("span", { class: "badge", text: f.priority }),
+        f.measurable ? h("span", { class: "badge data", text: "in our data" }) : h("span", { class: "badge research", text: "research only" }),
+        best ? h("span", { class: `badge ${best}`, text: checkText(best) }) : null),
+      h("div", { class: "title", text: f.name }),
+      h("div", { class: "row muted", text: domainName(f.domain) }),
+      h("div", { class: "row" }, Object.entries(f.affects).map(([t, a]) =>
+        h("span", { class: `arrow ${a.direction === "+" ? "up" : a.direction === "-" ? "down" : ""}`,
+                    text: `${TARGET_NAMES[t] || t} ${a.direction === "+" ? "↑" : a.direction === "-" ? "↓" : "↕"}` }))));
   }
-
-  function runScenario(body, button) {
-    return load($("scn-result"), "Simulating 4,000 price paths…", () => api("/api/scenario", { body }), (res) => {
-      syncSliders(res.request && res.request.spec);
-      return renderResult(res);
-    }, button);
+  function openFactor(id) {
+    const body = clear($("drawer-body"));
+    loading(body);
+    $("drawer").classList.add("open"); $("drawer").setAttribute("aria-hidden", "false");
+    $("drawer-close").focus();
+    api(`/api/factors/${encodeURIComponent(id)}`).then(out => {
+      const f = out.data.factor;
+      clear(body);
+      body.appendChild(h("div", { class: "meta" }, h("span", { class: "fchip", text: f.id }), " ", h("span", { class: "badge", text: domainName(f.domain) })));
+      body.appendChild(h("h2", { id: "drawer-title", text: f.name }));
+      body.appendChild(h("p", { text: f.mechanism || "" }));
+      const res = h("section", {}, h("h3", { text: "Research effect" }));
+      const t = h("table", { class: "data" }, h("tr", {}, ["Target", "Direction", "Strength", "Typical magnitude", "Lag"].map(c => h("th", { text: c }))));
+      Object.entries(f.affects).forEach(([k, a]) => t.appendChild(h("tr", {}, [TARGET_NAMES[k] || k, a.direction, a.strength, a.typical_magnitude || "", a.lag || ""].map(c => h("td", { text: c || "" })))));
+      res.appendChild(h("div", { class: "table-wrap" }, t));
+      body.appendChild(res);
+      if (out.data.estimates.length) {
+        const sec = h("section", {}, h("h3", { text: "Our data (standardised effect, 95% CI; ◆ research prior)" }));
+        sec.appendChild(C.forest(out.data.estimates.map(e => ({ label: `${e.label} → ${TARGET_NAMES[e.target]}`.slice(0, 32),
+          est: e.std_effect, lo: e.std_effect - 1.96 * e.std_se, hi: e.std_effect + 1.96 * e.std_se, prior: e.research.prior_mean }))));
+        sec.appendChild(h("ul", {}, out.data.estimates.map(e => h("li", {}, `${e.effect_text} · n ${e.n} · `, h("span", { class: `badge ${e.agreement}`, text: e.agreement })))));
+        body.appendChild(sec);
+      } else body.appendChild(h("section", {}, h("h3", { text: "Our data" }), h("p", { class: "muted", text: "Not measured in our tower data yet: see the data needed below." })));
+      if ((f.leading_indicators || []).length) body.appendChild(h("section", {}, h("h3", { text: "Leading indicators" }), h("ul", {}, [].concat(f.leading_indicators).map(x => h("li", { text: typeof x === "string" ? x : JSON.stringify(x) })))));
+      const need = f.internal_data || {};
+      body.appendChild(h("section", {}, h("h3", { text: "Data needed" }),
+        h("p", {}, h("strong", { text: "Have: " }), [].concat(need.existing || []).join(", ") || "none"),
+        h("p", {}, h("strong", { text: "Missing: " }), [].concat(need.new_fields || []).join(", ") || "none")));
+      const ev = (f.evidence || []).slice(0, 8);
+      if (ev.length) body.appendChild(h("section", {}, h("h3", { text: "Sources" }), h("ul", {}, ev.map(e => h("li", {},
+        h("span", { class: "badge", text: e.label || "" }), " ", e.claim || "", " ",
+        /^https?:\/\//.test(e.url || "") ? h("a", { href: e.url, target: "_blank", rel: "noopener noreferrer", text: "source" }) : null)))));
+      const nb = out.data.neighbours || { out: [], in: [] };
+      const links = nb.out.concat(nb.in).filter(e => (e.to || e.from || "").startsWith("F-")).slice(0, 12);
+      if (links.length) body.appendChild(h("section", {}, h("h3", { text: "Causal neighbours" }), h("div", { class: "chips" },
+        links.map(e => h("button", { type: "button", onclick: () => openFactor(e.to || e.from), text: `${e.to ? "→" : "←"} ${e.name} (${e.sign})` })))));
+    }).catch(err => fail(body, err));
   }
+  function closeDrawer() { $("drawer").classList.remove("open"); $("drawer").setAttribute("aria-hidden", "true"); }
 
-  function scenarioFromSliders(event) {
-    event.preventDefault();
-    const start = $("scn-start").value.trim() || "2027-01";
-    if (!MONTH_RE.test(start)) {
-      $("scn-result").replaceChildren(errorBox("Enter the start month as YYYY-MM, for example 2027-01."));
-      return;
-    }
-    runScenario({
-      project_id: state.project,
-      brent_change_pct: Number($("scn-brent").value),
-      steel_inputs_change_pct: Number($("scn-steel").value),
-      start_month: start,
-      hold_months: Number($("scn-hold").value),
-      fade_months: Number($("scn-fade").value),
-    }, event.submitter);
+  // ------------------------------------------------------------------------------------------------ towers
+  function loadTowers() {
+    const target = $("tower-target").value;
+    const table = $("tower-table");
+    clear(table).appendChild(h("tr", {}, h("td", { class: "muted", text: "Loading…" })));
+    api(`/api/towers?target=${target}`).then(out => {
+      state.towerRows = out.data.towers.map((t, i) => ({ ...t, ...out.data.table[i] }));
+      $("tower-summary").textContent = out.headline;
+      drawTowerTable(target);
+    }).catch(err => fail(table, err));
   }
-
-  function scenarioFromText(event) {
-    event.preventDefault();
-    const text = $("scn-text").value.trim();
-    if (!text) {
-      $("scn-text").focus();
-      return;
-    }
-    runScenario({ text }, event.submitter);
-  }
-
-  // ------------------------------------------------------------------------------------------------ other tabs
-  function findCases(event) {
-    event.preventDefault();
-    const params = new URLSearchParams({ kind: $("cases-kind").value });
-    if (state.project) params.set("project_id", state.project);
-    // "what are you seeing": percentages typed by the user, sent as the fractions the case base uses
-    for (const [id, feature] of [["cases-steel", "steel_3m"], ["cases-brent", "brent_3m"], ["cases-sales", "sales_vs_plan"]]) {
-      const raw = $(id).value.trim();
-      if (raw !== "" && Number.isFinite(Number(raw))) params.set(feature, String(Number(raw) / 100));
-    }
-    if ($("cases-monsoon").value !== "") params.set("monsoon", $("cases-monsoon").value);
-    load($("cases-result"), "Searching past situations…", () => api(`/api/cases?${params}`), renderResult, event.submitter);
-  }
-
-  function searchMemory(event) {
-    event.preventDefault();
-    const q = $("mem-q").value.trim();
-    if (!q) {
-      $("mem-q").focus();
-      return;
-    }
-    const params = new URLSearchParams({ q });
-    if ($("mem-kind").value) params.set("kind", $("mem-kind").value);
-    load($("mem-result"), "Searching the memory…", () => api(`/api/memory/search?${params}`), renderResult, event.submitter);
-  }
-
-  function buildMemory(event) {
-    load($("mem-result"), "Rebuilding the memory from cases and decisions…", () => api("/api/memory/build", { method: "POST" }),
-      (res) => genericCard("Memory rebuilt", res), event.currentTarget);
-  }
-
-  function diagnoseSales(event) {
-    event.preventDefault();
-    const params = new URLSearchParams();
-    if ($("sales-tower").value) params.set("tower", $("sales-tower").value);
-    if ($("sales-typology").value) params.set("typology", $("sales-typology").value);
-    const query = params.toString() ? `?${params}` : "";
-    load($("sales-result"), "Fitting the time-to-sale model…", () => api(`/api/sales/${encodeURIComponent(state.project)}${query}`),
-      renderResult, event.submitter);
-  }
-
-  function loadOutlook(kind, button) {
-    const pid = state.project;
-    if (!pid) return;
-    state.loaded[kind] = pid;
-    const message = kind === "loss" ? "Forecasting final cost by head…" : "Simulating 2,000 schedules…";
-    load($(`${kind}-result`), message, () => api(`/api/${kind}/${encodeURIComponent(pid)}`), renderResult, button);
-  }
-
-  function profileSchema(event) {
-    load($("onto-result"), "Profiling tables and columns…", () => api("/api/ontology/profile"),
-      (res) => genericCard("Schema profile", res), event.currentTarget);
-  }
-
-  function draftOntology(event) {
-    load($("onto-result"), "Drafting the semantic layer…", () => api("/api/ontology/draft", { method: "POST" }), (res) => {
-      const badges = [
-        res.status ? el("span", { class: "badge warn", text: `Status: ${res.status}` }) : null,
-        res.certification ? el("span", { class: "badge", text: `Certification: ${res.certification}` }) : null,
-      ];
-      return genericCard("Semantic layer", res, badges);
-    }, event.currentTarget);
-  }
-
-  function loadPortfolio() {
-    if (state.portfolioLoaded) return;
-    state.portfolioLoaded = true;
-    load($("portfolio-body"), "Loading the portfolio…", () => api("/api/projects"), renderResult).then((res) => {
-      if (!res) state.portfolioLoaded = false;
+  function drawTowerTable(target) {
+    const table = clear($("tower-table"));
+    const val = target === "sales_velocity" ? (v => `${v.toFixed(2)}/mo`) : (v => pct(v));
+    const cols = [["rank", "#"], ["key", "Tower"], ["value", "Value"], ["percentile", "Pctile"], ["months_on_sale", "Months"], ["bookings", "Bookings"], [null, "Monthly bookings"]];
+    table.appendChild(h("tr", {}, cols.map(([k, label]) => h("th", { scope: "col", tabindex: k ? "0" : null, text: label,
+      onclick: k ? () => { const dir = state.sort && state.sort[0] === k ? -state.sort[1] : 1; state.sort = [k, dir];
+        state.towerRows.sort((a, b) => (a[k] > b[k] ? 1 : a[k] < b[k] ? -1 : 0) * dir); drawTowerTable(target); } : null }))));
+    state.towerRows.forEach(t => {
+      const tr = h("tr", { class: "clickable", tabindex: "0" },
+        h("td", { class: "num", text: t.rank }), h("td", { text: `${t.project_id}-${t.tower}` }), h("td", { class: "num", text: val(t.value) }),
+        h("td", { class: "num", text: pct(t.percentile, 0) }), h("td", { class: "num", text: t.months_on_sale }), h("td", { class: "num", text: t.bookings }),
+        h("td", {}, C.sparkline(t.monthly_bookings || [], { label: `monthly bookings ${t.project_id}-${t.tower}` })));
+      const open = () => { table.querySelectorAll("tr.sel").forEach(r => r.classList.remove("sel")); tr.classList.add("sel"); openTower(t.project_id, t.tower); };
+      tr.addEventListener("click", open);
+      tr.addEventListener("keydown", e => { if (e.key === "Enter") open(); });
+      table.appendChild(tr);
     });
   }
-
-  // ------------------------------------------------------------------------------------------------ tabs
-  const tabs = () => Array.from(document.querySelectorAll('[role="tab"]'));
-
-  function showTabContent(name) {
-    if ((name === "loss" || name === "delivery") && state.loaded[name] !== state.project) loadOutlook(name);
+  function openTower(pid, tower) {
+    const box = $("tower-profile");
+    loading(box);
+    api(`/api/towers/${pid}/${tower}`).then(out => {
+      const d = out.data, a = d.attribution;
+      clear(box);
+      box.appendChild(h("h2", { text: `${pid}-${d.tower}` }));
+      box.appendChild(h("p", { class: "headline", text: out.headline }));
+      box.appendChild(h("div", { class: "kpis" }, Object.entries(d.outcomes).map(([k, o]) => h("div", { class: "kpi" },
+        h("div", { class: "k", text: k.replace("_", " ") }), h("div", { class: "v", text: k === "sales_velocity" ? o.value.toFixed(2) : pct(o.value) }),
+        h("div", { class: "r", text: `portfolio ${k === "sales_velocity" ? o.portfolio_mean.toFixed(2) : pct(o.portfolio_mean)} · pctile ${pct(o.percentile, 0)}` })))));
+      const parts = a.parts.slice(0, 7), rest = a.parts.slice(7).reduce((s, p) => s + p.contribution, 0);
+      const wf = parts.map(p => ({ label: p.label.slice(0, 30), value: p.contribution }))
+        .concat([{ label: "Other factors", value: rest }, { label: "Unexplained (site-specific)", value: a.unexplained_log }]);
+      box.appendChild(h("h3", { text: "Why: attribution of the sales-velocity gap (log-rate vs average tower)" }));
+      box.appendChild(C.waterfall(wf, a.gap_log, { totalLabel: "Total gap" }));
+      const z = Object.entries(d.z_scores).slice(0, 8);
+      box.appendChild(h("h3", { text: "Factor values vs portfolio (z-scores)" }));
+      box.appendChild(C.diverging(z.map(([k, v]) => ({ label: k.replace(/_/g, " "), value: v })), { labelWidth: 200, axisLabel: "portfolio average" }));
+      box.appendChild(h("h3", { text: "Most similar towers" }));
+      box.appendChild(h("ul", {}, d.similar.map(s => h("li", {}, h("a", { href: "#", onclick: ev => { ev.preventDefault(); openTower(s.project_id, s.tower); },
+        text: `${s.project_id}-${s.tower}` }), ` · ${s.sales_velocity.toFixed(2)} bookings/mo · price realisation ${pct(s.price_realisation)} · slip ${pct(s.slip)}`))));
+    }).catch(err => fail(box, err));
   }
 
-  function selectTab(name, focus) {
-    const all = tabs();
-    const target = all.find((t) => t.dataset.tab === name) || all[0];
-    for (const tab of all) {
-      const on = tab === target;
-      tab.setAttribute("aria-selected", String(on));
-      tab.tabIndex = on ? 0 : -1;
-      $(tab.getAttribute("aria-controls")).hidden = !on;
-    }
-    state.tab = target.dataset.tab;
-    if (focus) target.focus();
-    if (window.location.hash !== `#${state.tab}`) window.history.replaceState(null, "", `#${state.tab}`);
-    if (state.meta) showTabContent(state.tab);
+  // ------------------------------------------------------------------------------------------------ what-if
+  function sliders() { return Array.from(document.querySelectorAll("#whatif-form input[type=range]")); }
+  function initSliders() {
+    sliders().forEach(s => {
+      const out = h("output", { for: s.id, text: s.value });
+      document.querySelector(`label[for="${s.id}"]`).appendChild(out);
+      s.addEventListener("input", () => { out.textContent = Number(s.value) > 0 ? `+${s.value}` : s.value; });
+    });
+  }
+  function runWhatIf() {
+    const changes = {};
+    sliders().forEach(s => { const v = Number(s.value); if (v) changes[s.id.slice(3)] = v; });
+    const box = $("wi-results");
+    if (!Object.keys(changes).length) { clear(box).appendChild(h("p", { class: "muted", text: "Move at least one slider." })); return; }
+    loading(box, "Running 2,000 simulations…");
+    api("/api/whatif", { method: "POST", body: { changes, project_id: state.project, horizon_months: Number($("wi-horizon").value) } }).then(out => {
+      const i = out.data.impacts;
+      clear(box);
+      box.appendChild(h("p", { class: "headline", text: out.headline }));
+      const cards = [["Sales velocity", i.sales_velocity, v => pct(v)], ["Price realisation", i.price_realisation, v => pct(v, 2)],
+                     ["Cost", i.cost, inr], ["Schedule", i.schedule, v => `${sgn(v, 0)} days`], ["Cash", i.cash, inr]];
+      box.appendChild(h("div", { class: "kpis" }, cards.map(([k, q, f]) => h("div", { class: "kpi" }, h("div", { class: "k", text: k }),
+        h("div", { class: "v", text: f(q.p50) }), C.rangeBar(q.p10, q.p50, q.p90, { label: `${k} P10 to P90` }),
+        h("div", { class: "r", text: `P10 ${f(q.p10)} · P90 ${f(q.p90)}` })))));
+      box.appendChild(toolCard(out, "Detail"));
+    }).catch(err => fail(box, err));
   }
 
-  function onTabKey(event) {
-    const all = tabs();
-    const index = all.indexOf(event.currentTarget);
-    const moves = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
-    let next = null;
-    if (event.key in moves) next = all[(index + moves[event.key] + all.length) % all.length];
-    else if (event.key === "Home") next = all[0];
-    else if (event.key === "End") next = all[all.length - 1];
-    if (next) {
-      event.preventDefault();
-      selectTab(next.dataset.tab, true);
-    }
+  // ------------------------------------------------------------------------------------------------ project health
+  function loadHealth() {
+    const box = clear($("health")), pid = state.project;
+    [["Loss outlook", `/api/loss/${pid}`], ["Delivery outlook", `/api/delivery/${pid}`],
+     ["Sales", `/api/sales/${pid}${state.tower ? "?tower=" + encodeURIComponent(state.tower) : ""}`]].forEach(([title, path]) => {
+      const slot = h("div", { class: "card" }, h("p", { class: "muted", text: `${title}: loading…` }));
+      box.appendChild(slot);
+      api(path).then(out => slot.replaceWith(toolCard(out, title))).catch(err => fail(slot, err));
+    });
+  }
+  function runScenario() {
+    const text = $("sc-text").value.trim();
+    if (!text) return;
+    const slot = h("div", { class: "card" }, h("p", { class: "muted", text: "Running scenario…" }));
+    $("health").prepend(slot);
+    api("/api/scenario", { method: "POST", body: { text, project_id: state.project } })
+      .then(out => slot.replaceWith(toolCard(out, `Scenario: ${text}`))).catch(err => fail(slot, err));
   }
 
-  function watchOrientation() {
-    const narrow = window.matchMedia("(max-width: 860px)");
-    const apply = () => document.querySelector(".tabs").setAttribute("aria-orientation", narrow.matches ? "horizontal" : "vertical");
-    narrow.addEventListener("change", apply);
-    apply();
+  // ------------------------------------------------------------------------------------------------ memory & data
+  function searchMemory() {
+    const q = $("mem-q").value.trim(), box = $("memory");
+    if (!q) return;
+    loading(box);
+    api(`/api/memory/search?q=${encodeURIComponent(q)}`).then(out => clear(box).appendChild(toolCard(out, "Memory"))).catch(err => fail(box, err));
+  }
+  function buildMemory() {
+    const box = $("memory");
+    loading(box, "Rebuilding memory…");
+    api("/api/memory/build", { method: "POST", body: {} }).then(out => clear(box).appendChild(h("div", { class: "card" },
+      h("div", { class: "headline", text: `Memory rebuilt: ${out.notes} notes.` })))).catch(err => fail(box, err));
+  }
+  function dataView(kind) {
+    const box = $("data");
+    loading(box);
+    const done = out => clear(box).appendChild(out);
+    if (kind === "validation") api("/api/validation").then(out => done(toolCard(out, "Validation against the planted truth"))).catch(err => fail(box, err));
+    if (kind === "profile") api("/api/ontology/profile").then(p => {
+      const t = h("table", { class: "data" }, h("tr", {}, ["Table", "Rows", "Columns", "Keys"].map(c => h("th", { text: c }))));
+      p.tables.forEach(x => t.appendChild(h("tr", {}, [x.name, x.row_count, x.columns.length, (x.candidate_keys || []).map(k => k.join("+")).join(", ")].map(c => h("td", { text: String(c) })))));
+      done(h("div", { class: "card" }, h("div", { class: "headline", text: `${p.tables.length} tables · ${p.relationships.length} relationships (${p.dialect})` }), h("div", { class: "table-wrap" }, t)));
+    }).catch(err => fail(box, err));
+    if (kind === "draft") api("/api/ontology/draft", { method: "POST", body: {} }).then(l => done(h("div", { class: "card" },
+      h("div", { class: "headline", text: `Draft semantic layer (${l.status}, ${l.certification}): ${l.concepts.length} concepts, ${l.metrics.length} metrics; saved as ${l.saved_as}` }),
+      h("ul", {}, l.concepts.slice(0, 40).map(c => h("li", {}, h("strong", { text: c.term }), ` → ${c.maps_to}: ${c.description}`)))))).catch(err => fail(box, err));
   }
 
-  // ------------------------------------------------------------------------------------------------ start-up
-  function wireEvents() {
-    for (const tab of tabs()) {
-      tab.addEventListener("click", () => selectTab(tab.dataset.tab, false));
-      tab.addEventListener("keydown", onTabKey);
-    }
-    window.addEventListener("hashchange", () => selectTab(window.location.hash.slice(1), false));
-    $("project-select").addEventListener("change", (e) => setProject(e.target.value));
-    $("ask-form").addEventListener("submit", (e) => {
-      e.preventDefault();
-      askQuestion($("ask-input").value);
-    });
-    $("ask-input").addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        askQuestion($("ask-input").value);
-      }
-    });
-    $("ask-clear").addEventListener("click", () => {
-      state.history = [];
-      state.conversationId = null;
-      $("ask-thread").replaceChildren();
-      $("ask-input").focus();
-    });
-    $("portfolio").addEventListener("toggle", (e) => {
-      if (e.target.open) loadPortfolio();
-    });
-    for (const [id] of SLIDERS) $(id).addEventListener("input", syncOutputs);
-    $("scn-form").addEventListener("submit", scenarioFromSliders);
-    $("scn-text-form").addEventListener("submit", scenarioFromText);
-    $("scn-examples").replaceChildren(...SCENARIO_EXAMPLES.map((text) => el("button", {
-      type: "button", class: "chip-btn", text,
-      onclick: () => {
-        $("scn-text").value = text;
-        runScenario({ text });
-      },
-    })));
-    $("cases-form").addEventListener("submit", findCases);
-    $("mem-form").addEventListener("submit", searchMemory);
+  // ------------------------------------------------------------------------------------------------ boot
+  function fillTowers() {
+    const p = state.meta.projects.find(x => x.id === state.project);
+    const sel = clear($("tower"));
+    sel.appendChild(h("option", { value: "", text: "All towers" }));
+    (p ? p.towers : []).forEach(t => sel.appendChild(h("option", { value: t, text: t })));
+    state.tower = null;
+  }
+  function theme() {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+    try { localStorage.setItem("pi-theme", root.dataset.theme); } catch (e) { /* private mode */ }
+  }
+  async function boot() {
+    try { const t = localStorage.getItem("pi-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) { /* ignore */ }
+    document.querySelectorAll(".nav").forEach(b => b.addEventListener("click", () => show(b.dataset.view)));
+    EXAMPLES.forEach(q => $("examples").appendChild(h("button", { type: "button", text: q, onclick: () => { $("question").value = q; startSwarm(q); } })));
+    $("ask-form").addEventListener("submit", e => { e.preventDefault(); const q = $("question").value.trim(); if (q) startSwarm(q); });
+    $("question").addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) $("ask-form").requestSubmit(); });
+    ["atlas-q", "atlas-domain", "atlas-target", "atlas-priority", "atlas-measurable"].forEach(id =>
+      $(id).addEventListener(id === "atlas-q" ? "input" : "change", () => { clearTimeout(atlasTimer); atlasTimer = setTimeout(loadAtlas, 250); }));
+    $("drawer-close").addEventListener("click", closeDrawer);
+    document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+    $("tower-target").addEventListener("change", loadTowers);
+    $("whatif-form").addEventListener("submit", e => { e.preventDefault(); runWhatIf(); });
+    $("wi-reset").addEventListener("click", () => sliders().forEach(s => { s.value = 0; s.dispatchEvent(new Event("input")); }));
+    $("sc-run").addEventListener("click", runScenario);
+    $("memory-form").addEventListener("submit", e => { e.preventDefault(); searchMemory(); });
     $("mem-build").addEventListener("click", buildMemory);
-    $("sales-form").addEventListener("submit", diagnoseSales);
-    $("loss-refresh").addEventListener("click", (e) => loadOutlook("loss", e.currentTarget));
-    $("delivery-refresh").addEventListener("click", (e) => loadOutlook("delivery", e.currentTarget));
-    $("onto-profile").addEventListener("click", profileSchema);
-    $("onto-draft").addEventListener("click", draftOntology);
-  }
-
-  function fillEnums(meta) {
-    const kinds = meta.kinds || Object.keys(KIND_LABELS);
-    $("cases-kind").replaceChildren(...kinds.map((k) => el("option", { value: k, text: KIND_LABELS[k] || k })));
-    $("mem-kind").replaceChildren(el("option", { value: "", text: "Any kind" }),
-      ...kinds.map((k) => el("option", { value: k, text: KIND_LABELS[k] || k })));
-    $("sales-typology").replaceChildren(el("option", { value: "", text: "Any typology" }),
-      ...(meta.typologies || []).map((t) => el("option", { value: t, text: t })));
-  }
-
-  async function start() {
-    wireEvents();
-    watchOrientation();
-    syncOutputs();
-    selectTab((window.location.hash || "#ask").slice(1), false);
+    $("data-validation").addEventListener("click", () => dataView("validation"));
+    $("data-profile").addEventListener("click", () => dataView("profile"));
+    $("data-draft").addEventListener("click", () => dataView("draft"));
+    $("theme").addEventListener("click", theme);
+    initSliders();
     try {
-      renderStatus(await api("/api/health"));
-    } catch {
-      renderStatus(null);
-    }
-    try {
-      state.meta = await api("/api/meta");
-    } catch (err) {
-      $("project-cards").replaceChildren(errorBox(`Could not load projects: ${err.message}`));
-      return;
-    }
-    fillEnums(state.meta);
-    state.project = state.meta.default_project || (state.meta.projects[0] && state.meta.projects[0].id);
-    renderProjectSelect();
-    setProject(state.project);
+      const [meta, health, stats] = await Promise.all([api("/api/meta"), api("/api/health"), api("/api/catalogue/stats")]);
+      state.meta = meta;
+      stats.domains.forEach(d => { state.domains[d.key] = d; $("atlas-domain").appendChild(h("option", { value: d.key, text: `${d.name} (${d.n_factors})` })); });
+      $("rail-stats").textContent = `${stats.n_factors} factors · ${stats.n_edges} causal links · ${stats.n_measurable} measured in our data`;
+      meta.projects.forEach(p => $("project").appendChild(h("option", { value: p.id, text: `${p.id}${p.status === "live" ? " (live)" : ""}` })));
+      state.project = meta.default_project;
+      $("project").value = state.project;
+      fillTowers();
+      const p = meta.projects.find(x => x.id === state.project);
+      $("datadate").textContent = p && p.data_date ? `data ${p.data_date}` : "";
+      const chip = $("mode");
+      chip.textContent = health.mode === "ai" ? `AI · ${health.model}` : "Offline agents";
+      chip.classList.toggle("ai", health.mode === "ai");
+      if (health.warning) toast(health.warning);
+    } catch (err) { toast(`Could not load: ${err.message}`); }
+    $("project").addEventListener("change", () => { state.project = $("project").value; fillTowers(); state.loaded.health = false;
+      if (document.querySelector("#view-health.active")) { state.loaded.health = true; loadHealth(); } });
+    $("tower").addEventListener("change", () => { state.tower = $("tower").value || null; });
   }
-
-  document.addEventListener("DOMContentLoaded", start);
+  document.addEventListener("DOMContentLoaded", boot);
 })();
